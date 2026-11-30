@@ -159,6 +159,8 @@ PKGS=(
   adblock luci-app-adblock
   # Smart-device network: casting/AirPlay discovery from the main network:
   avahi-nodbus-daemon
+  # Update downloads (uclient-fetch hangs on github.com):
+  curl
 )
 [[ $MODE == x86test ]] && PKGS+=(kmod-mac80211-hwsim ip-full kmod-veth)
 # Container: the host's kernel and drivers are used, so no kernel modules/firmware/USB tools.
@@ -166,7 +168,7 @@ if (( CONTAINER )); then
   PKGS=(luci luci-ssl -wpad-basic-mbedtls wpad-mbedtls wifi-scripts iwinfo iw
         luci-proto-wireguard wireguard-tools qrencode luci-app-openvpn openvpn-mbedtls
         https-dns-proxy luci-app-https-dns-proxy msmtp banip luci-app-banip
-        adblock luci-app-adblock avahi-nodbus-daemon)
+        adblock luci-app-adblock avahi-nodbus-daemon curl)
 fi
 
 IBNAME="openwrt-imagebuilder-$VER-$TGTN.Linux-x86_64"

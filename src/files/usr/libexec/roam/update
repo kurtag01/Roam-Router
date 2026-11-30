@@ -33,7 +33,9 @@ url() {   # url <file> [version]
 	elif [ -n "$2" ]; then echo "https://github.com/$REPO/releases/download/v$2/$1"
 	else echo "https://github.com/$REPO/releases/latest/download/$1"; fi
 }
-fetch() { uclient-fetch -q -T 30 -O "$2" "$1" >/dev/null 2>&1; }
+# curl, not uclient-fetch: OpenWrt 25.12's uclient-fetch connects to github.com and then
+# hangs until it times out (seen on 1.0.0 and reported as "could not reach the server").
+fetch() { curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 100 --speed-time 60 -o "$2" "$1" >/dev/null 2>&1; }
 sum_ok() {   # sum_ok <file> <name in SHA256SUMS>
 	want=$(awk -v n="$2" '$2 == n || $2 == "*"n { print $1 }' $D/SHA256SUMS)
 	[ -n "$want" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$want" ]
