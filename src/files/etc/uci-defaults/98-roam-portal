@@ -1,0 +1,16 @@
+#!/bin/sh
+# Hotel sign-in helper (/usr/libexec/roam/portal): firewall includes that are empty (the
+# files do not exist) except while one device is signing in, and a check every 3 minutes.
+for c in dstnat forward_lan forward_guest forward_iot; do
+	s=roam_portal_$c
+	uci -q get firewall.$s >/dev/null && continue
+	uci set firewall.$s=include
+	uci set firewall.$s.type='nftables'
+	uci set firewall.$s.path="/var/run/roam-portal-$c.nft"
+	uci set firewall.$s.position='chain-pre'
+	uci set firewall.$s.chain="$c"
+done
+uci commit firewall
+touch /etc/crontabs/root
+grep -q 'roam/portal check' /etc/crontabs/root || echo '*/3 * * * * /usr/libexec/roam/portal check >/dev/null' >> /etc/crontabs/root
+exit 0

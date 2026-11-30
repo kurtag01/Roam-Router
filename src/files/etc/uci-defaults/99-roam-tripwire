@@ -1,0 +1,10 @@
+#!/bin/sh
+# Tripwire (decoy address + decoy ports on your networks, /usr/libexec/roam/tripwire):
+# on by default. It runs nothing that can be attacked; it only watches.
+uci -q get roam.tripwire >/dev/null || {
+	uci set roam.tripwire=tripwire
+	uci set roam.tripwire.enabled='1'
+	uci commit roam
+}
+/usr/libexec/roam/tripwire apply >/dev/null 2>&1
+exit 0

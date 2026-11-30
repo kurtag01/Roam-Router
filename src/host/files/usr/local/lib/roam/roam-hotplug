@@ -10,7 +10,11 @@ case "$1" in
 phy)
 	command -v nmcli >/dev/null && nmcli radio wifi on 2>/dev/null
 	rfkill unblock all 2>/dev/null
-	iw phy "$2" set netns "$pid" && logger -t roam "moved new Wi-Fi $2 into the router"
+	iw phy "$2" set netns "$pid" || exit 0
+	logger -t roam "moved new Wi-Fi $2 into the router"
+	# The router gets no hotplug event inside the container: tell it, so it sets the
+	# adapter up (a swapped adapter would otherwise stay silent until a reboot).
+	lxc-attach -n roam --set-var PATH=/usr/sbin:/usr/bin:/sbin:/bin -- /usr/libexec/roam/radios added "$2"
 	;;
 net)
 	ifname=$(ip -o link | awk -F': ' -v i="$2" '$1 == i { sub(/@.*/, "", $2); print $2 }')

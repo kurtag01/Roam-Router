@@ -8,7 +8,7 @@
 'require roam.common as rc';
 
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
-const AP_IFACES = [ 'ap', 'guest' ];
+const AP_IFACES = [ 'ap', 'guest', 'iot' ];
 
 function blockedList() {
 	const all = {};
@@ -67,7 +67,7 @@ return view.extend({
 			(assoc[i] || []).forEach((st) => {
 				const mac = st.mac.toLowerCase();
 				const c = clients[mac] || (clients[mac] = { mac: mac });
-				c.conn = (w.getNetworkNames()[0] == 'guest' ? 'Guest · ' : '') + (w.getActiveSSID() || 'Wi-Fi');
+				c.conn = ({ guest: 'Guest · ', iot: 'Smart devices · ' }[w.getNetworkNames()[0]] || '') + (w.getActiveSSID() || 'Wi-Fi');
 				c.signal = st.signal;
 				c.rx = st.rx ? st.rx.rate : null;
 				c.wifi = w;
@@ -107,7 +107,7 @@ return view.extend({
 		}, 10);
 
 		return E('div', {}, [
-			E('p', { 'class': 'roam-intro' }, [ 'Devices connected to this router. Blocking a Wi-Fi device disconnects it and keeps it off both your main and guest Wi-Fi.' ]),
+			E('p', { 'class': 'roam-intro' }, [ 'Devices connected to this router. Blocking a Wi-Fi device disconnects it and keeps it off all of this router\'s Wi-Fi networks.' ]),
 			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, [ 'Connected devices' ]), holder ]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, [ 'Blocked devices' ]),

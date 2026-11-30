@@ -1,7 +1,7 @@
 #!/bin/sh
 # Event watcher for Roam notifications (started by /etc/init.d/roam-notify).
 #   notifyd log    follow the system log: failed sign-ins (web page and SSH)
-#   notifyd poll   every 30 s: VPN lost/restored, new devices, queued retries;
+#   notifyd poll   every 30 s: VPN lost/restored, new devices, tripwire hits, queued retries;
 #                  once at start: router restarted / updated
 # Sending (and whether an event type is turned on) is decided by /usr/libexec/roam/notify.
 
@@ -76,9 +76,9 @@ vpn_state() {
 # ---- devices --------------------------------------------------------------------------
 net_of() {   # which of our networks an address is in
 	local ip=$1 n a
-	for n in lan guest; do
+	for n in lan guest iot; do
 		a=$(uci -q get network.$n.ipaddr)
-		[ -n "$a" ] && [ "${ip%.*}" = "${a%.*}" ] && { [ $n = lan ] && echo "main network" || echo "guest network"; return; }
+		[ -n "$a" ] && [ "${ip%.*}" = "${a%.*}" ] && { case $n in lan) echo "main network" ;; guest) echo "guest network" ;; iot) echo "smart-device network" ;; esac; return; }
 	done
 	echo "network"
 }
@@ -154,6 +154,7 @@ poll() {
 		esac
 		prev=$cur
 		check_devices
+		/usr/libexec/roam/tripwire check
 		[ -n "$(ls /tmp/roam-notify/queue 2>/dev/null)" ] && $N flush
 		sleep 30
 	done

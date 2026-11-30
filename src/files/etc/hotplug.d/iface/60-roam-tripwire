@@ -1,0 +1,5 @@
+#!/bin/sh
+# Tripwire decoy addresses go away when a network restarts: add them again.
+[ "$ACTION" = ifup ] || exit 0
+case "$INTERFACE" in lan|guest|iot) ;; *) exit 0 ;; esac
+/usr/libexec/roam/tripwire addrs >/dev/null 2>&1

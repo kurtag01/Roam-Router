@@ -45,31 +45,41 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 |---|---|
 | Dashboard | Internet source, Wi-Fi networks, client count, VPN and system status (refreshes live). |
 | Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (new address on every start) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. |
-| Wireless | **My Wi-Fi** and **Guest Wi-Fi** (guest is isolated): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random or Custom. **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
+| Wireless | **My Wi-Fi**, **Guest Wi-Fi** (guest is isolated) and **Smart devices Wi-Fi** (gadgets that can't reach your other devices, see [Smart-device network](#smart-device-network)): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random or Custom. **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
 | Clients | Connected devices with name, IP, MAC and signal; block and unblock. |
 | VPN | Add a WireGuard configuration from any provider: drag the `.conf` file onto the WireGuard card or the import window, choose it, paste it, or type the values into a form. Everything is checked before it is saved (an OpenVPN `.ovpn` is recognised and sent to the OpenVPN page). On/off, handshake and traffic. **UniFi Teleport** (experimental): paste an invite link from your UniFi gateway to use your home connection. **Kill switch.** OpenVPN is under Advanced. |
 | Network | **Encrypted DNS** (DNS-over-HTTPS): off, Cloudflare, Quad9, Mullvad (optionally with ad blocking), AdGuard, Google or a custom server. Also: router LAN address, DHCP range and lease time, plain custom DNS, DNS rebind protection. |
 | System | **Hostname**, time zone, admin password (strong-password rules with an on/off switch, password generator), restart, links to backup, firmware and software. |
-| Security | **Threat blocking** (banIP): stops every device from reaching known botnet, malware and attacker addresses, also through the VPN. Standard or Strict lists, updated daily. **Country blocking**, a list of recently blocked connections with an **Allow** button. See [Security](#security-threat-and-country-blocking). |
-| Notifications | Alerts to your phone (**ntfy** app, scan the QR code) and/or **email** (Gmail, iCloud, Yahoo, Fastmail or any SMTP server), with **Send test** buttons. Choose what to send: new devices, VPN drops, failed sign-ins, blocked threats, updates, restarts. See [Notifications](#notifications). |
+| Dashboard sign-in | When a hotel or airport network needs a sign-in, the Internet card says so and **Sign in on this device** lets just that device through (past the VPN and kill switch) until you are signed in. See [Hotel sign-in pages](#hotel-sign-in-pages). |
+| Security | **Ad and tracker blocking** for every device, with Standard/Strict levels, **Pause 15 minutes** and **Allowed websites** (check whether a site is blocked, allow it). **Threat blocking** (banIP): stops every device from reaching known botnet, malware and attacker addresses, also through the VPN. Standard or Strict lists, updated daily. **Country blocking**, a list of recently blocked connections with an **Allow** button. **Tripwire**: decoys that raise an alert when something on your network probes them. See [Ad blocking](#ad-and-tracker-blocking), [Security](#security-threat-and-country-blocking) and [Tripwire](#tripwire). |
+| Notifications | Alerts to your phone (**ntfy** app, scan the QR code) and/or **email** (Gmail, iCloud, Yahoo, Fastmail or any SMTP server), with **Send test** buttons. Choose what to send: new devices, VPN drops, failed sign-ins, blocked threats, tripwire alerts, updates, restarts. See [Notifications](#notifications). |
 | Updates | Current Roam and OpenWrt version, **Check for updates**, **Install update** with progress, daily automatic check (on by default). The Dashboard shows when an update is available. See [Updates](#updates). |
 | Advanced Settings | All of standard OpenWrt LuCI: firewall, routing, VLANs, packages, logs, SSH and so on. |
 
 **Radio roles** (set automatically on first boot, changeable on the Wireless page):
-- **Panda + built-in Wi-Fi:** the Panda broadcasts your Wi-Fi, and the Pi's built-in radio connects to the upstream network.
+- **USB adapter + built-in Wi-Fi:** the USB adapter broadcasts your Wi-Fi, and the Pi's built-in radio connects to the upstream network.
 - **One radio only:** it does both, on the upstream network's channel.
 
 A Wi-Fi 6E adapter that would default to 6 GHz is set to 5 GHz, because 6 GHz only allows WPA3 and many devices can't see it.
 
-## Panda adapter support
+## USB Wi-Fi adapters
 
-The image includes drivers and firmware for every Panda chipset family:
-- **RT3070, RT5372, RT5572** (PAU05, PAU06, PAU09, ...): `rt2800usb`
+The image includes drivers and firmware for these chipset families (run `lsusb` over SSH to see which chip yours has):
+- **RT3070, RT5372, RT5572:** `rt2800usb`
 - **MT7610U:** `mt76x0u`
-- **MT7612U** (PAU0D): `mt76x2u`
-- **MT7921AU** (PAU0F AXE3000): `mt7921u`
+- **MT7612U:** `mt76x2u`
+- **MT7921AU:** `mt7921u`
 
-Run `lsusb` over SSH to see which chip yours has.
+Tested adapters:
+
+| Adapter | Chip | Bands | Networks at once | Notes |
+|---|---|---|---|---|
+| Panda PAU06 / PAU09 class (RT5372) | RT5372 | 2.4 GHz | up to 8 | My Wi-Fi, Guest and Smart devices Wi-Fi at the same time. Tested on the real Pi. |
+| **Netgear Nighthawk A8000** (AXE3000, USB ID `0846:9065`) | MT7921AU | 2.4, 5, 6 GHz | **1** | Broadcasts My Wi-Fi only: the Wireless page won't turn on Guest or Smart devices Wi-Fi alongside it. The driver always reports 3 dBm broadcast power in access-point mode, so the Wireless page doesn't show the reading; the real power is normal. Tested on the real Pi, 2026-11-30. |
+| **Alfa AWUS036AXML** (AXE3000, USB ID `0e8d:7961`) | MT7921AU | 2.4, 5, 6 GHz | **1** | Same behavior as the Nighthawk A8000. Broadcasts on 5 GHz (channel 36, Wi-Fi 6, 80 MHz) when it takes over from a 2.4 GHz-only adapter. Tested on the real Pi, 2026-11-30, including unplug and replug. |
+| Panda PAU0F (AXE3000) | MT7921AU | 2.4, 5, 6 GHz | 1 (same chip as the A8000) | Driver included; not tested. |
+
+Adapters with the same chip should behave the same. **Swapping adapters while the router runs works:** the host moves the new adapter into the router, and the router sets it up (`/usr/libexec/roam/radios added`). In the same USB port (and USB interface) it takes over the old adapter's settings; otherwise My Wi-Fi moves to it, on 5 GHz channel 36 if it has 5 GHz (or 2.4 GHz channel 6). Guest and Smart devices Wi-Fi are turned off if the new adapter can broadcast only one network. Allow about 30–40 seconds.
 
 ## Security
 
@@ -102,7 +112,7 @@ VPN › Kill switch makes sure your devices (main and guest Wi-Fi, LAN) can reac
 - **Extra DNS protection:** a firewall rule stops the router from sending any DNS out the uplink, except to one bootstrap server. That server is only used to look up the VPN server's hostname, so the tunnel can still connect.
 - **The router itself keeps its connection,** so it can always rebuild the tunnel.
 
-Turning the VPN off or removing it also turns the kill switch off, because otherwise there would be no Internet at all. To sign in to a hotel portal, turn the kill switch off first.
+Turning the VPN off or removing it also turns the kill switch off, because otherwise there would be no Internet at all. For hotel sign-in pages you no longer need to turn the kill switch off: use **Sign in on this device** on the Dashboard (see [Hotel sign-in pages](#hotel-sign-in-pages)).
 
 **Tested** in the VM with a real WireGuard server and a test "laptop" on the LAN:
 
@@ -148,6 +158,31 @@ VPN › UniFi Teleport connects the router to your home UniFi gateway, so everyt
 | Uplink blocked for 45 s | Renegotiated on its own; laptop back online about 80 s after the uplink returned |
 | Invalid or used invite | Clear error in the UI; no retries |
 
+## Hotel sign-in pages
+
+Hotel, airport and café networks often hold you at a sign-in page before letting you out. Roam's VPN, kill switch and encrypted DNS normally get in the way of that page. Roam handles it like this:
+
+1. **Detect.** When an uplink comes up, and every 3 minutes after, `/usr/libexec/roam/portal check` asks Google's and Cloudflare's captive-portal check addresses (`generate_204`, `cp.cloudflare.com`). It goes out the uplink directly, past the VPN, using the network's DNS (or the kill switch's bootstrap server). A `204` means online; a redirect or a page means a sign-in page; no answer means no Internet.
+2. **Show.** The Dashboard's Internet card says **This network needs a sign-in** and names the sign-in host.
+3. **Sign in on this device.** Only the device you clicked from goes out directly for up to 10 minutes:
+   - its own routing table straight to the uplink;
+   - its DNS sent to the network's DNS server;
+   - a forwarding exception past the kill switch.
+
+   Its operating system then shows the sign-in page as usual, or you can use **Open sign-in page** (neverssl.com). Every other device stays protected, and the router's own traffic is unchanged.
+4. **Back to normal.** Every 10 seconds Roam checks whether the network is online. As soon as it is, the exception ends, the VPN reconnects (Teleport straight away, without waiting out its retry pause), and a notification is sent. **Done / cancel** ends it early, and it also ends by itself after 10 minutes.
+
+**How it's built:**
+- The firewall exception uses fw4 includes (`firewall.roam_portal_*`) whose files exist in `/var/run` only during sign-in. After a power cut nothing is left behind, and nothing is written to flash.
+- The routing rules sit at preferences 5299/5300, with table 5460 for the uplink.
+
+**Tested** in the VM against a simulated hotel network, with the kill switch on. The simulated network redirects every web request to a sign-in page and blocks everything but DNS until "login".
+- **Detection:** it reported a sign-in page and named the host.
+- **Before sign-in:** the kill switch blocked the test device.
+- **During sign-in:** the device could resolve names and reached the sign-in page; other traffic stayed blocked.
+- **After "login":** the exception ended on its own within 18 seconds, every rule was removed, and the kill switch blocked the device again.
+- **On the Dashboard:** the banner, **Sign in on this device**, and **Done / cancel** worked.
+
 ## Security: threat and country blocking
 
 The Security page runs [banIP](https://github.com/openwrt/packages/tree/master/net/banip), which drops connections using nftables sets.
@@ -177,6 +212,44 @@ The Security page runs [banIP](https://github.com/openwrt/packages/tree/master/n
 - **Botnet block:** a LAN device trying two Feodo botnet addresses was refused both times. Both blocks show on the page, and exactly one "Blocked a dangerous connection" alert arrived via ntfy.
 - **Recovery:** removing a watched interface made banIP fail at its next start, and `banip sync` restored it.
 
+## Ad and tracker blocking
+
+The Security page runs [adblock](https://github.com/openwrt/packages/tree/master/net/adblock) in the router's DNS (dnsmasq), so every device on every Roam network is covered: TVs, consoles and phone apps included. It is **off** until you switch it on.
+- **Standard:** HaGeZi Multi PRO, about 240,000 ad, tracker, malware and phishing domains. Rarely breaks a site.
+- **Strict:** HaGeZi PRO++ plus threat intelligence, pop-up ads and the built-in tracking of Amazon, Samsung, Roku and LG TVs. Blocks more; a site or app feature breaks now and then.
+- **Works with everything else:** encrypted DNS and the VPN (dnsmasq answers before forwarding), and the kill switch. A device signing in to a hotel page uses the hotel's DNS directly, so sign-in pages are never blocked.
+- **When a site breaks:** **Pause 15 minutes** (resumes by itself), or enter the address under **Allowed websites**, click **Check** to see whether it is blocked and by which domain, then **Allow**. Allowing a domain allows everything under it.
+- **Lists** download when blocking starts, again daily, and again when an uplink comes up if a download failed (for example behind a hotel sign-in page). **Advanced › Adblock** has every other option; your own choices there show as "Custom".
+
+**Glue:** `/usr/libexec/roam/adblock` (`apply`, `status`, `refresh`, `retry`, `pause`, `resume`, `check`, `allow`, `unallow`, `allowlist`). Defaults: `/etc/uci-defaults/99-roam-adblock`.
+
+**Tested** in the VM: 238,601 domains loaded in 12 s and about 25 MB of RAM. Ad domains (`pagead2.googlesyndication.com`, `googleads.g.doubleclick.net`) answer NXDOMAIN while normal sites resolve; allow, remove, pause and automatic resume all work.
+
+## Smart-device network
+
+A third Wi-Fi network, **Smart devices Wi-Fi** (`<name>-Devices`, 192.168.7.0/24, off until turned on), for TVs, streaming sticks, cameras and smart plugs.
+- **Isolated:** devices on it reach the Internet (through the VPN and kill switch like everything else) but not your main network, guests, the router's settings or the Roam host. A hacked gadget cannot get at your laptop.
+- **Your main network can reach them,** to cast to a TV or open a camera's page.
+- **Internet** switch: turn it off for gadgets that only need to work locally.
+- **Discovery** switch (on by default): an mDNS reflector (avahi, only on `br-lan` and `br-iot`, announcing nothing itself) so your phone can find Chromecasts, AirPlay receivers and printers. Casting starts from the phone; a few apps that need the gadget to connect back to the phone may not work.
+- The Wireless page refuses to switch on a network that still has its setup password.
+
+**Glue:** `/usr/libexec/roam/iot` (`apply`, `schedule`, `status`, `wifi-iface`), defaults `/etc/uci-defaults/99-roam-iot`, kill switch, sign-in helper, Clients page and notifications know the new network.
+
+**Tested** in the VM with a simulated gadget on `br-iot`: DHCP and DNS work; Internet works and stops with the switch off; the gadget cannot reach a main-network device, the router's web page or SSH, or the Roam host; a main-network device opens the gadget's web page; the kill switch moves the network to VPN-only and back; turning the network on from the browser applied the firewall and started discovery.
+
+## Tripwire
+
+Traps that no normal device ever touches. **On by default.** Nothing listens on them, so they cannot be attacked.
+- **A decoy address on each network:** 192.168.8.254, 192.168.9.254 (guest), 192.168.7.254 (smart devices). No device has it, so only something sweeping the network for targets reaches it (connection attempts and pings; discovery traffic is ignored).
+- **Decoy ports on the router:** FTP, Telnet, Windows file sharing, SQL Server, MySQL, Remote Desktop, Android debugging, VNC, TR-069 and Winbox. Worms and attackers try these first; the router runs none of them.
+- **A hit** is listed on the Security page with the device's name, and sends a **Tripwire** notification (once an hour per device).
+- **Test it:** open `http://192.168.8.254` in a browser on a connected device.
+
+**How:** nftables table `inet roam_tripwire` (fw4 include `/etc/roam/tripwire.nft`, reload-safe) remembers hits in sets for an hour; `notifyd` runs `/usr/libexec/roam/tripwire check` every 30 s. It doesn't depend on kernel logging, which a router running in a container may not see.
+
+**Tested** in the VM: pings and connections to the decoy, and Telnet and SMB to the router, from a LAN device and a smart device were all listed, with exactly one ntfy alert per device; the router's real web page did not trigger it.
+
 ## Notifications
 
 The Notifications page sends alerts to your phone and/or by email.
@@ -194,10 +267,11 @@ The Notifications page sends alerts to your phone and/or by email.
 
 | Event | Sent when |
 |---|---|
-| New devices | A device gets an address on the main or guest network for the first time. Devices already there when notifications start are not reported. |
+| New devices | A device gets an address on the main, guest or smart-device network for the first time. Devices already there when notifications start are not reported. |
 | VPN | The active VPN (WireGuard or Teleport) stays down for more than a minute, and again when it reconnects. The message says whether the kill switch is keeping your devices offline. |
 | Failed sign-ins | A wrong password on the web page or over SSH, with the source address. |
 | Blocked threats | Threat blocking stopped a device from reaching a botnet or malware address (once an hour per device). Country blocks are not reported. |
+| Tripwire | A device touched a decoy address or decoy port (once an hour per device). See [Tripwire](#tripwire). |
 | Updates | A new Roam version is available (once per version), or the router was updated. |
 | Router restarts | The router started, for example after a power cut. |
 

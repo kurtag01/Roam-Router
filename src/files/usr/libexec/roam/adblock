@@ -1,0 +1,137 @@
+#!/bin/sh
+# Roam's glue for adblock (ad, tracker and malware domain blocking in the router's DNS).
+# Every device on every Roam network is covered, also with encrypted DNS and the VPN on
+# (dnsmasq answers first). A device signing in to a hotel page uses the hotel's DNS
+# directly, so sign-in pages are never blocked.
+#
+#   adblock apply            start (and enable) or stop (and disable) as configured
+#   adblock status           JSON for the Security page
+#   adblock refresh          download the lists again (daily cron)
+#   adblock retry            start if it should run but has no lists yet (uplink hotplug)
+#   adblock pause [minutes]  stop blocking for a while (default 15), then resume by itself
+#   adblock resume
+#   adblock check <domain>   is this domain blocked? (JSON)
+#   adblock allow <domain>   never block it (allowlist) and reload
+#   adblock unallow <domain>
+#   adblock allowlist        the allowlist, one domain per line
+
+INIT=/etc/init.d/adblock
+RT=/var/run/adblock/adblock.runtime.json
+ALLOW=/etc/adblock/adblock.allowlist
+PAUSE=/var/run/roam-adblock.pause
+
+enabled() { [ "$(uci -q get adblock.global.adb_enabled)" = 1 ]; }
+rt() { jsonfilter -i $RT -e "@.$1" 2>/dev/null; }
+domain_ok() { echo "$1" | grep -qE '^([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'; }
+
+apply() {
+	rm -f $PAUSE
+	if enabled; then
+		$INIT enable
+		$INIT restart >/dev/null 2>&1
+	else
+		$INIT stop >/dev/null 2>&1
+		$INIT disable
+	fi
+	return 0
+}
+
+status() {
+	local st="off" n="" last="" until=""
+	if enabled; then
+		st=$(rt adblock_status); st=${st:-starting}
+		n=$(rt blocked_domains | tr -cd '0-9')
+		last=$(rt last_run | sed -n 's/.*date \/ time: \([0-9: -]*\).*/\1/p' | sed 's/ *$//')
+		[ -s $PAUSE ] && until=$(cat $PAUSE)
+	fi
+	case "$st" in enabled) st=active ;; disabled) enabled && st=starting ;; esac
+	[ -n "$until" ] && st=paused   # (adblock reports "processing" while it suspends)
+	printf '{"state":"%s","domains":"%s","updated":"%s","paused_until":"%s"}\n' \
+		"$st" "$n" "$(echo "$last" | tr -d '"\\')" "$until"
+}
+
+retry() {
+	enabled || return 0
+	[ -s $PAUSE ] && return 0
+	[ "$(rt adblock_status)" = enabled ] && [ "$(rt blocked_domains | tr -cd '0-9')" -gt 0 ] 2>/dev/null && return 0
+	$INIT running 2>/dev/null && return 0
+	logger -t roam-adblock "no block lists yet: downloading"
+	$INIT restart >/dev/null 2>&1
+}
+
+pause() {
+	local min=${1:-15}
+	case "$min" in ''|*[!0-9]*) min=15 ;; esac
+	[ "$min" -ge 1 ] && [ "$min" -le 1440 ] || min=15
+	enabled || { echo "Ad blocking is off." >&2; return 1; }
+	$INIT suspend >/dev/null 2>&1
+	echo $(( $(date +%s) + min * 60 )) > $PAUSE
+	logger -t roam-adblock "paused for $min minutes"
+	( setsid sh -c "sleep $((min * 60)); [ -s $PAUSE ] && [ \"\$(cat $PAUSE)\" -le \"\$(date +%s)\" ] && $0 resume" </dev/null >/dev/null 2>&1 & )
+	return 0
+}
+
+resume() {
+	rm -f $PAUSE
+	enabled && $INIT resume >/dev/null 2>&1
+	logger -t roam-adblock "resumed"
+	return 0
+}
+
+check() {
+	local d=$1 hit="" list
+	domain_ok "$d" || { echo "Not a domain name: $d" >&2; return 1; }
+	d=$(echo "$d" | tr 'A-Z' 'a-z')
+	# The active list (dnsmasq: "local=/domain/"); a blocked parent domain blocks this one too.
+	list=$(ls /tmp/dnsmasq.d/adb_list.* /tmp/dnsmasq.*.d/adb_list.* 2>/dev/null | head -n 1)
+	if [ -n "$list" ]; then
+		local x=$d
+		while :; do
+			grep -F "/$x/" "$list" | grep -qv '/#$' && { hit=$x; break; }   # "/#": allowed
+			case "$x" in *.*.*) x=${x#*.} ;; *) break ;; esac
+		done
+	fi
+	# Allowed (this domain or a parent domain on the allowlist)?
+	local ok=false y=$d
+	while :; do
+		grep -qxF "$y" $ALLOW 2>/dev/null && { ok=true; break; }
+		case "$y" in *.*.*) y=${y#*.} ;; *) break ;; esac
+	done
+	printf '{"domain":"%s","blocked":%s,"by":"%s","allowed":%s}\n' "$d" \
+		"$([ -n "$hit" ] && echo true || echo false)" "$hit" "$ok"
+}
+
+allow() {
+	local d
+	domain_ok "$1" || { echo "Not a domain name: $1" >&2; return 1; }
+	d=$(echo "$1" | tr 'A-Z' 'a-z')
+	touch $ALLOW
+	grep -qxF "$d" $ALLOW || echo "$d" >> $ALLOW
+	enabled && $INIT reload >/dev/null 2>&1
+	return 0
+}
+
+unallow() {
+	local d
+	d=$(echo "$1" | tr 'A-Z' 'a-z')
+	domain_ok "$d" || { echo "Not a domain name: $1" >&2; return 1; }
+	[ -f $ALLOW ] || return 0
+	grep -vxF "$d" $ALLOW > $ALLOW.new; mv $ALLOW.new $ALLOW
+	enabled && $INIT reload >/dev/null 2>&1
+	return 0
+}
+
+[ -x $INIT ] || { echo "adblock is not installed" >&2; exit 1; }
+case "$1" in
+	apply) apply ;;
+	status) status ;;
+	refresh) enabled && [ ! -s $PAUSE ] && $INIT reload >/dev/null 2>&1; exit 0 ;;
+	retry) retry ;;
+	pause) pause "$2" ;;
+	resume) resume ;;
+	check) check "$2" ;;
+	allow) allow "$2" ;;
+	unallow) unallow "$2" ;;
+	allowlist) grep -E '^[A-Za-z0-9]' $ALLOW 2>/dev/null ;;
+	*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

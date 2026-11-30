@@ -1,0 +1,99 @@
+#!/bin/sh
+# Smart-device network ("Devices" Wi-Fi, 192.168.7.0/24): for TVs, streaming sticks,
+# cameras and other gadgets that should not see your laptop and phone. Its Wi-Fi is off
+# until turned on on the Wireless page. Safe to run again: existing settings are kept.
+#  - devices on it reach the Internet (through the VPN like everything else) but not your
+#    main network, the guest network or this router's settings
+#  - your main network may reach them (to cast to a TV, or open a camera's page)
+#  - optional discovery (casting, AirPlay, printers): see /usr/libexec/roam/iot
+
+uci -q get network.iot >/dev/null || {
+	uci batch <<'EOF'
+set network.iot_dev=device
+set network.iot_dev.type='bridge'
+set network.iot_dev.name='br-iot'
+set network.iot_dev.bridge_empty='1'
+set network.iot=interface
+set network.iot.proto='static'
+set network.iot.device='br-iot'
+set network.iot.ipaddr='192.168.7.1'
+set network.iot.netmask='255.255.255.0'
+EOF
+	uci commit network
+}
+
+uci -q get dhcp.iot >/dev/null || {
+	uci batch <<'EOF'
+set dhcp.iot=dhcp
+set dhcp.iot.interface='iot'
+set dhcp.iot.start='100'
+set dhcp.iot.limit='150'
+set dhcp.iot.leasetime='12h'
+EOF
+	uci commit dhcp
+}
+
+uci -q get firewall.iot >/dev/null || {
+	uci batch <<'EOF'
+set firewall.iot=zone
+set firewall.iot.name='iot'
+set firewall.iot.network='iot'
+set firewall.iot.input='REJECT'
+set firewall.iot.output='ACCEPT'
+set firewall.iot.forward='REJECT'
+set firewall.roam_iot_wan=forwarding
+set firewall.roam_iot_wan.src='iot'
+set firewall.roam_iot_wan.dest='wan'
+set firewall.roam_lan_iot=forwarding
+set firewall.roam_lan_iot.src='lan'
+set firewall.roam_lan_iot.dest='iot'
+set firewall.roam_iot_dhcp=rule
+set firewall.roam_iot_dhcp.name='Roam-Devices-DHCP'
+set firewall.roam_iot_dhcp.src='iot'
+set firewall.roam_iot_dhcp.proto='udp'
+set firewall.roam_iot_dhcp.dest_port='67-68'
+set firewall.roam_iot_dhcp.target='ACCEPT'
+set firewall.roam_iot_dns=rule
+set firewall.roam_iot_dns.name='Roam-Devices-DNS'
+set firewall.roam_iot_dns.src='iot'
+set firewall.roam_iot_dns.proto='tcp udp'
+set firewall.roam_iot_dns.dest_port='53'
+set firewall.roam_iot_dns.target='ACCEPT'
+set firewall.roam_iot_mdns=rule
+set firewall.roam_iot_mdns.name='Roam-Devices-Discovery'
+set firewall.roam_iot_mdns.src='iot'
+set firewall.roam_iot_mdns.proto='udp'
+set firewall.roam_iot_mdns.dest_port='5353'
+set firewall.roam_iot_mdns.target='ACCEPT'
+set firewall.roam_iot_noinet=rule
+set firewall.roam_iot_noinet.name='Roam-Devices-No-Internet'
+set firewall.roam_iot_noinet.src='iot'
+set firewall.roam_iot_noinet.dest='*'
+set firewall.roam_iot_noinet.proto='all'
+set firewall.roam_iot_noinet.target='REJECT'
+set firewall.roam_iot_noinet.enabled='0'
+EOF
+	# With the kill switch already on: the smart-device network also only uses the VPN.
+	if [ "$(uci -q get roam.main.killswitch)" = 1 ]; then
+		uci set firewall.roam_iot_wan.enabled='0'
+		uci set firewall.roam_iot_vpn=forwarding
+		uci set firewall.roam_iot_vpn.src='iot'
+		uci set firewall.roam_iot_vpn.dest='vpn'
+	fi
+	uci commit firewall
+}
+
+uci -q get roam.iot >/dev/null || {
+	uci set roam.iot=iot
+	uci set roam.iot.internet='1'
+	uci set roam.iot.discover='1'
+	uci commit roam
+}
+
+# The Wi-Fi network itself (first boot: created by /usr/libexec/roam/wifi-setup instead).
+/usr/libexec/roam/iot wifi-iface
+# The discovery service (avahi) enables itself when installed and would then answer on
+# every network, the hotel's too: only the iot helper turns it on, and only for br-lan and
+# br-iot.
+/usr/libexec/roam/iot apply >/dev/null 2>&1
+exit 0

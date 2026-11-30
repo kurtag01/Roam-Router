@@ -5,6 +5,7 @@
 'require uci';
 'require poll';
 'require fs';
+'require ui';
 'require roam.common as rc';
 'require roam.apps as apps';
 
@@ -12,6 +13,8 @@ const callSystemInfo = rpc.declare({ object: 'system', method: 'info' });
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
 const callWg = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
+const PORTAL = '/usr/libexec/roam/portal';
+const SIGNIN_PAGE = 'http://neverssl.com';
 
 const UPLINKS = {
 	wan: 'Ethernet', wwan: 'Repeater', tether: 'USB tethering', tether_ios: 'iPhone tethering', wgclient: 'WireGuard VPN', teleport: 'UniFi Teleport'
@@ -31,15 +34,18 @@ return view.extend({
 			L.resolveDefault(fs.read('/tmp/run/teleport.json'), '').then((t) => { try { return JSON.parse(t) || {}; } catch (e) { return {}; } })
 		]).then((r) => {
 			const wifis = r[1];
-			return Promise.all(wifis.map((w) => L.resolveDefault(w.getAssocList(), []))).then((assoc) => {
-				r.push(assoc);
+			return Promise.all([
+				Promise.all(wifis.map((w) => L.resolveDefault(w.getAssocList(), []))),
+				L.resolveDefault(fs.read('/tmp/run/roam-portal.json'), '').then((t) => { try { return JSON.parse(t) || {}; } catch (e) { return {}; } })
+			]).then((x) => {
+				r.push(x[0], x[1]);
 				return r;
 			});
 		});
 	},
 
 	renderCards(data) {
-		const nets = data[0], wifis = data[1], wans = data[2], info = data[3], board = data[4], leases = data[5], wgi = data[7] || {}, tps = data[8] || {}, assoc = data[9];
+		const nets = data[0], wifis = data[1], wans = data[2], info = data[3], board = data[4], leases = data[5], wgi = data[7] || {}, tps = data[8] || {}, assoc = data[9], portal = data[10] || {};
 		const byName = {};
 		nets.forEach((n) => byName[n.getName()] = n);
 
@@ -53,8 +59,12 @@ return view.extend({
 				const sta = wifis.filter((w) => w.getMode() == 'sta' && w.isUp())[0];
 				if (sta && sta.getActiveSSID()) via += ' · ' + sta.getActiveSSID();
 			}
-			inet = rc.card({ icon: 'globe', title: 'Internet', pill: 'Connected', pillClass: 'ok', body: [
+			const signin = this.portalBox(portal);
+			const blocked = portal.state == 'portal' || portal.state == 'offline' || portal.signin_ip;
+			inet = rc.card({ icon: 'globe', title: 'Internet', pill: portal.signin_ip ? 'Signing in' : portal.state == 'portal' ? 'Sign-in needed' : portal.state == 'offline' ? 'No Internet' : 'Connected',
+				pillClass: blocked ? 'warn' : 'ok', body: [
 				E('div', { 'class': 'roam-big', 'style': 'margin-bottom:10px' }, [ via ]),
+				signin,
 				rc.kv([
 					[ 'IP address', wan.getIPAddr() ],
 					[ 'Gateway', wan.getGatewayAddr() ],
@@ -72,7 +82,7 @@ return view.extend({
 		const aps = wifis.filter((w) => w.getMode() == 'ap' && !w.isDisabled());
 		const apRows = aps.map((w) => E('li', {}, [
 			E('span', { 'class': 'grow' }, [ E('strong', {}, [ w.getActiveSSID() || w.getSSID() || '?' ]),
-				E('span', { 'class': 'roam-muted roam-small' }, [ (w.getNetworkNames()[0] == 'guest' ? 'Guest · ' : '') + (w.getActiveBSSID() || '') ]) ]),
+				E('span', { 'class': 'roam-muted roam-small' }, [ ({ guest: 'Guest · ', iot: 'Smart devices · ' }[w.getNetworkNames()[0]] || '') + (w.getActiveBSSID() || '') ]) ]),
 			E('span', { 'class': 'roam-pill ' + (w.isUp() ? 'ok' : 'warn') }, [ w.isUp() ? 'On' : 'Starting' ])
 		]));
 		const defKey = uci.get('wireless', 'ap', 'key') == 'roam-pi-setup';
@@ -170,6 +180,42 @@ return view.extend({
 		return E('div', {}, [
 			E('p', { 'class': 'roam-intro' }, [ 'Your travel router at a glance. Everything here updates automatically.' ]),
 			holder
+		]);
+	},
+
+	/* Hotel sign-in pages (see /usr/libexec/roam/portal). */
+	portalBox(st) {
+		const me = window.roamClientIP || '';
+		const fresh = st.checked && (Date.now() / 1000 - st.checked) < 900;
+		if (st.signin_ip) {
+			const left = Math.max(0, Math.round((st.signin_until - Date.now() / 1000) / 60));
+			return E('div', { 'class': 'roam-alert', 'role': 'status' }, [
+				E('strong', {}, [ st.signin_ip == me ? 'Sign in on this device now' : 'Sign-in mode is on for ' + st.signin_ip ]),
+				E('p', { 'class': 'roam-small' }, [ 'Open any web page and the network\'s sign-in page appears (if it does not, use the button). Protection comes back on by itself as soon as you are signed in, or in ' + left + ' min.' ]),
+				E('div', { 'class': 'roam-actions', 'style': 'margin-top:8px' }, [
+					E('a', { 'class': 'btn cbi-button-action', 'href': SIGNIN_PAGE, 'target': '_blank', 'rel': 'noopener' }, [ 'Open sign-in page' ]),
+					E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => fs.exec(PORTAL, [ 'end' ])) }, [ 'Done / cancel' ])
+				])
+			]);
+		}
+		if (!fresh || (st.state != 'portal' && st.state != 'offline')) return '';
+		return E('div', { 'class': 'roam-alert', 'role': 'status' }, [
+			E('strong', {}, [ st.state == 'portal' ? 'This network needs a sign-in' : 'Connected, but the Internet cannot be reached' ]),
+			E('p', { 'class': 'roam-small' }, [ st.state == 'portal'
+				? 'Hotel and airport networks show a sign-in page' + (st.portal ? ' (' + st.portal + ')' : '') + ' before they let you out. Your VPN cannot connect until then.'
+				: 'If this network has a sign-in page, sign in here. Otherwise the network itself may be down.',
+				' Sign-in lets only this device past the VPN and kill switch for up to 10 minutes; everything else stays protected.' ]),
+			E('div', { 'class': 'roam-actions', 'style': 'margin-top:8px' }, [
+				E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, () => {
+					if (!/^\d+\.\d+\.\d+\.\d+$/.test(me))
+						return rc.note('Open this page at http://' + (uci.get('network', 'lan', 'ipaddr') || '192.168.8.1') + ' (not by name or IPv6) and try again.', 'warning');
+					return fs.exec(PORTAL, [ 'signin', me ]).then((r) => {
+						if (r.code != 0) return rc.note((r.stderr || 'Sign-in mode could not start.').trim(), 'danger');
+						return L.resolveDefault(fs.read('/tmp/run/roam-portal.json'), '').then(() => location.reload());
+					});
+				}) }, [ 'Sign in on this device' ]),
+				E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => fs.exec(PORTAL, [ 'check' ])) }, [ 'Check again' ])
+			])
 		]);
 	},
 

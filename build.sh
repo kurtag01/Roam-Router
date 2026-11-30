@@ -155,13 +155,18 @@ PKGS=(
   msmtp
   # Threat and country blocking (Security page; Advanced › banIP):
   banip luci-app-banip
+  # Ad and tracker blocking (Security page; Advanced › Adblock):
+  adblock luci-app-adblock
+  # Smart-device network: casting/AirPlay discovery from the main network:
+  avahi-nodbus-daemon
 )
 [[ $MODE == x86test ]] && PKGS+=(kmod-mac80211-hwsim ip-full kmod-veth)
 # Container: the host's kernel and drivers are used, so no kernel modules/firmware/USB tools.
 if (( CONTAINER )); then
   PKGS=(luci luci-ssl -wpad-basic-mbedtls wpad-mbedtls wifi-scripts iwinfo iw
         luci-proto-wireguard wireguard-tools qrencode luci-app-openvpn openvpn-mbedtls
-        https-dns-proxy luci-app-https-dns-proxy msmtp banip luci-app-banip)
+        https-dns-proxy luci-app-https-dns-proxy msmtp banip luci-app-banip
+        adblock luci-app-adblock avahi-nodbus-daemon)
 fi
 
 IBNAME="openwrt-imagebuilder-$VER-$TGTN.Linux-x86_64"

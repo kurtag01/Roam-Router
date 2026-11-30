@@ -31,6 +31,8 @@
 				}
 				apply();
 				mq.addEventListener('change', apply);
+				/* The address of the device viewing this page (hotel sign-in helper). */
+				window.roamClientIP = {{ sprintf('%J', http.getenv('REMOTE_ADDR') ?? '') }};
 				window.roamTheme = function(next) {
 					if (next) { pref = next; try { localStorage.setItem('roam-theme', next); } catch (e) {} apply(); }
 					return pref;

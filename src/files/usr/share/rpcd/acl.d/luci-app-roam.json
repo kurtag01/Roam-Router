@@ -57,6 +57,9 @@
     ],
     "/etc/banip/banip.countries": [
      "read"
+    ],
+    "/tmp/run/roam-portal.json": [
+     "read"
     ]
    },
    "uci": [
@@ -68,7 +71,8 @@
     "luci",
     "roam",
     "https-dns-proxy",
-    "banip"
+    "banip",
+    "adblock"
    ]
   },
   "write": {
@@ -127,6 +131,21 @@
     ],
     "/usr/libexec/roam/banip": [
      "exec"
+    ],
+    "/usr/libexec/roam/portal": [
+     "exec"
+    ],
+    "/usr/libexec/roam/adblock": [
+     "exec"
+    ],
+    "/usr/libexec/roam/tripwire": [
+     "exec"
+    ],
+    "/usr/libexec/roam/iot": [
+     "exec"
+    ],
+    "/usr/libexec/roam/radios": [
+     "exec"
     ]
    },
    "uci": [
@@ -138,7 +157,8 @@
     "luci",
     "roam",
     "https-dns-proxy",
-    "banip"
+    "banip",
+    "adblock"
    ]
   }
  }

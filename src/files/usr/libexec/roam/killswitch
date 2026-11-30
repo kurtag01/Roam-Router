@@ -1,6 +1,6 @@
 #!/bin/sh
 # Roam VPN kill switch.
-#   killswitch on    devices (LAN + guest) may only reach the Internet through the VPN
+#   killswitch on    devices (LAN, guest, smart devices) may only reach the Internet through the VPN
 #                    (WireGuard "wgclient" or UniFi Teleport "teleport"); if it is down,
 #                    their traffic is dropped.
 #   killswitch off   back to normal (VPN, if on, still used; no blocking).
@@ -43,9 +43,11 @@ ks_off() {
 	uci -q delete firewall.roam_vpn
 	uci -q delete firewall.roam_lan_vpn
 	uci -q delete firewall.roam_guest_vpn
+	uci -q delete firewall.roam_iot_vpn
 	uci -q delete firewall.roam_ks_dns
 	forwardings lan wan 1
 	forwardings guest wan 1
+	forwardings iot wan 1
 	# Tunnels back into the wan zone (those that exist).
 	for IFACE in $VPN_IFACES; do
 		if uci -q get network.$IFACE >/dev/null && [ -n "$wanzone" ]; then
@@ -107,8 +109,14 @@ ks_on() {
 		uci set firewall.roam_guest_vpn.src='guest'
 		uci set firewall.roam_guest_vpn.dest='vpn'
 	fi
+	if uci -q get firewall.iot >/dev/null; then
+		uci set firewall.roam_iot_vpn=forwarding
+		uci set firewall.roam_iot_vpn.src='iot'
+		uci set firewall.roam_iot_vpn.dest='vpn'
+	fi
 	forwardings lan wan 0
 	forwardings guest wan 0
+	forwardings iot wan 0
 
 	# DNS: don't use the hotel/ISP DNS servers; use the VPN's (through the tunnel).
 	for n in $UPLINKS; do

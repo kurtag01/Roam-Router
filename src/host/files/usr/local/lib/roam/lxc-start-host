@@ -5,6 +5,21 @@
 # the router manages Wi-Fi itself, so switch it on for good.
 command -v nmcli >/dev/null && nmcli radio wifi on 2>/dev/null
 rfkill unblock all 2>/dev/null
+# The kernel drops firewall log messages from containers unless this is on; the router's
+# threat-blocking alerts (banIP) are built from them. Also in /etc/sysctl.d/90-roam.conf.
+echo 1 > /proc/sys/net/netfilter/nf_log_all_netns 2>/dev/null
+# When the router restarts itself (System › Restart), this runs while the kernel is still
+# tearing down its old network namespace, and the radios only return to the host after
+# that: wait until a radio is back and the count stays the same for 2 s (max ~15 s).
+# Radios that appear later (USB adapters still probing) come in through roam-hotplug.
+last=-1; stable=0; n=0
+while [ $n -lt 15 ]; do
+	c=$(ls /sys/class/ieee80211 2>/dev/null | wc -l)
+	if [ "$c" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
+	last=$c
+	[ "$c" -gt 0 ] && [ $stable -ge 2 ] && break
+	sleep 1; n=$((n + 1))
+done
 for p in /sys/class/ieee80211/*; do
 	[ -e "$p" ] || continue
 	iw phy "$(basename "$p")" set netns "$LXC_PID" && logger -t roam "moved Wi-Fi $(basename "$p") into the router"

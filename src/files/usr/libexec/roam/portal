@@ -1,0 +1,215 @@
+#!/bin/sh
+# Hotel/airport sign-in pages (captive portals).
+#
+#   portal check          ask the network directly (past the VPN) whether it is online, holds
+#                         us at a sign-in page, or does not answer; writes /var/run/roam-portal.json
+#   portal signin <ip>    let one device sign in: for 10 minutes its traffic and DNS go out
+#                         the uplink directly (past the VPN and the kill switch); ends by itself
+#                         as soon as the network is online
+#   portal end            end sign-in mode now, reconnect the VPN
+#   portal status         print the state file
+#
+# The kill switch and encrypted DNS stay on for every other device the whole time.
+
+. /lib/functions/network.sh
+
+UPLINKS="wan wwan tether tether_ios"
+STATE=/var/run/roam-portal.json
+SIGNIN=/var/run/roam-portal.signin       # "<ip> <until> <uplinkdev> <gw> <dns> <zone>"
+TABLE=5460
+PREF=5300
+MINUTES=10
+PROBES="connectivitycheck.gstatic.com /generate_204
+cp.cloudflare.com /"
+NFT_DST=/var/run/roam-portal-dstnat.nft
+NFT_LAN=/var/run/roam-portal-forward_lan.nft
+NFT_GUEST=/var/run/roam-portal-forward_guest.nft
+NFT_IOT=/var/run/roam-portal-forward_iot.nft
+
+log() { logger -t roam-portal "$*"; }
+
+# Active uplink: the uplink interface holding the main default route.
+uplink() {
+	local i up
+	UP=""; DEV=""; GW=""; DNS=""
+	network_flush_cache
+	for i in $UPLINKS; do
+		network_is_up $i || continue
+		network_get_gateway GW $i || continue
+		[ -n "$GW" ] || continue
+		UP=$i; network_get_device DEV $i
+		# The kill switch turns the uplink's DNS servers off (peerdns 0); netifd still
+		# knows them as "inactive".
+		DNS=$(ifstatus $i | jsonfilter -e '@["dns-server"][0]' -e '@.inactive["dns-server"][0]' 2>/dev/null | grep -m1 -E '^[0-9.]+$')
+		return 0
+	done
+	return 1
+}
+
+# Probe traffic and the signing-in device use the uplink directly (table 5460).
+route_table() {
+	ip route replace default via "$GW" dev "$DEV" table $TABLE
+}
+
+# One HTTP request with nc (BusyBox wget follows redirects and hides the status).
+http_status() {   # http_status <ip> <host> <path>  -> prints "<code> <location host>"
+	local out=/var/run/roam-portal.probe pid
+	rm -f $out
+	( { printf 'GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Roam captive portal check\r\nConnection: close\r\n\r\n' "$3" "$2"; sleep 3; } |
+		nc "$1" 80 > $out 2>/dev/null ) &
+	pid=$!
+	( sleep 5; kill $pid 2>/dev/null ) &
+	wait $pid 2>/dev/null
+	[ -s $out ] || { echo "none"; return; }
+	awk 'NR == 1 { code = $2 } tolower($1) == "location:" { loc = $2; sub(/^https?:\/\//, "", loc); sub(/[\/:?].*/, "", loc) } END { print code, loc }' $out | tr -d '\r'
+	rm -f $out
+}
+
+resolve() {   # resolve <host> <server> -> first IPv4
+	nslookup "$1" "$2" 2>/dev/null | awk '/^Name:/ { n = 1 } n && /^Address/ { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { print $i; exit } }'
+}
+
+write_state() {   # write_state <state> [portal host]
+	local s="" ip until
+	if [ -s $SIGNIN ]; then
+		read -r ip until _ < $SIGNIN
+		s=",\"signin_ip\":\"$ip\",\"signin_until\":$until"
+	fi
+	printf '{"state":"%s","uplink":"%s","portal":"%s","checked":%s%s}\n' "$1" "$UP" "$2" "$(date +%s)" "$s" > $STATE.tmp && mv $STATE.tmp $STATE
+}
+
+check() {
+	local server host path ip res code loc prev state="offline" portal=""
+	prev=$(jsonfilter -i $STATE -e '@.state' 2>/dev/null)
+	uplink || { write_state no-uplink; return 0; }
+	route_table
+	# With the kill switch on, the router may only send DNS to its bootstrap server.
+	server=$DNS
+	[ "$(uci -q get roam.main.killswitch)" = 1 ] && server=$(uci -q get roam.main.ks_boot_dns)
+	server=${server:-$DNS}
+	[ -n "$server" ] && ip rule add pref $PREF iif lo to "$server" lookup $TABLE 2>/dev/null
+	echo "$PROBES" | while read -r host path; do
+		ip=$(resolve "$host" "$server")
+		[ -n "$ip" ] || continue
+		ip rule add pref $PREF iif lo to "$ip" lookup $TABLE 2>/dev/null
+		res=$(http_status "$ip" "$host" "$path")
+		ip rule del pref $PREF iif lo to "$ip" lookup $TABLE 2>/dev/null
+		echo "$res"
+		case "$res" in "204 "*|204) break ;; esac
+	done > /var/run/roam-portal.results
+	[ -n "$server" ] && ip rule del pref $PREF iif lo to "$server" lookup $TABLE 2>/dev/null
+	while read -r code loc; do
+		case "$code" in
+			204) state=online; break ;;
+			none|'') ;;
+			*) state=portal; portal=${loc:-$portal} ;;   # a redirect or a page instead of "204"
+		esac
+	done < /var/run/roam-portal.results
+	rm -f /var/run/roam-portal.results
+	write_state $state "$(echo "$portal" | tr -cd 'A-Za-z0-9.-')"
+	[ "$state" != "$prev" ] && log "network on $UP: $state${portal:+ ($portal)}"
+	echo $state
+}
+
+# ---- sign-in mode ---------------------------------------------------------------
+
+zone_of() {   # lan, guest or iot, by subnet
+	local n a
+	for n in lan guest iot; do
+		a=$(uci -q get network.$n.ipaddr)
+		[ -n "$a" ] && [ "${1%.*}" = "${a%.*}" ] && { echo $n; return; }
+	done
+}
+
+rules_on() {   # rules_on <ip> <zone>
+	local ip=$1 zone=$2 f
+	route_table
+	# The device's own traffic: specific routes of the main table (LAN, the hotel subnet)
+	# first, but not the VPN's routes (0/1 + 128/1) or default; then the uplink.
+	ip rule add pref $((PREF - 1)) from "$ip" lookup main suppress_prefixlength 1
+	ip rule add pref $PREF from "$ip" lookup $TABLE
+	# Firewall (fw4 includes, see uci firewall.roam_portal_*): DNS to the hotel's server,
+	# forwarding out the uplink even with the kill switch on.
+	echo "ip saddr $ip meta l4proto { tcp, udp } th dport 53 counter dnat ip to $DNS:53 comment \"roam: sign-in DNS\"" > $NFT_DST
+	f=$NFT_LAN; [ "$zone" = guest ] && f=$NFT_GUEST; [ "$zone" = iot ] && f=$NFT_IOT
+	echo "ip saddr $ip oifname \"$DEV\" counter accept comment \"roam: sign-in\"" > $f
+	/etc/init.d/firewall reload >/dev/null 2>&1
+	# Connections the device already has (to the router's DNS, into the VPN) would keep
+	# their old path.
+	conntrack -D -s "$ip" >/dev/null 2>&1
+}
+
+rules_off() {
+	while ip rule del pref $((PREF - 1)) 2>/dev/null; do :; done
+	while ip rule del pref $PREF 2>/dev/null; do :; done
+	rm -f $NFT_DST $NFT_LAN $NFT_GUEST $NFT_IOT
+	/etc/init.d/firewall reload >/dev/null 2>&1
+}
+
+vpn_reconnect() {
+	# Teleport waits up to 5 minutes between attempts after failures: try now.
+	if [ "$(uci -q get network.teleport.proto)" = teleport ] && [ "$(uci -q get network.teleport.disabled)" != 1 ] &&
+	   ! grep -q '"state":"connected"' /tmp/run/teleport.json 2>/dev/null; then
+		rm -f /var/run/teleport-backoff
+		ifup teleport
+	fi
+	if [ "$(uci -q get network.wgclient.proto)" = wireguard ] && [ "$(uci -q get network.wgclient.disabled)" != 1 ]; then
+		ifup wgclient   # re-resolves the server name now that DNS works
+	fi
+}
+
+signin() {
+	local ip=$1 zone until
+	echo "$ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || { echo "Not an IPv4 address: $ip" >&2; return 1; }
+	zone=$(zone_of "$ip")
+	[ -n "$zone" ] || { echo "$ip is not on this router's Wi-Fi or LAN." >&2; return 1; }
+	uplink || { echo "Not connected to a network yet. Connect to the hotel Wi-Fi or Ethernet first." >&2; return 1; }
+	[ -n "$DNS" ] || { echo "The network did not supply a DNS server." >&2; return 1; }
+	[ -s $SIGNIN ] && end quiet
+	until=$(( $(date +%s) + MINUTES * 60 ))
+	echo "$ip $until $DEV $GW $DNS $zone" > $SIGNIN
+	rules_on "$ip" "$zone"
+	write_state "$(jsonfilter -i $STATE -e '@.state' 2>/dev/null || echo portal)" "$(jsonfilter -i $STATE -e '@.portal' 2>/dev/null)"
+	log "sign-in mode for $ip ($zone) via $UP for $MINUTES minutes"
+	# Watch in the background: end as soon as we are online, or at the deadline.
+	( setsid "$0" watch </dev/null >/dev/null 2>&1 & )
+	echo "ok"
+}
+
+watch() {
+	local ip until n=0
+	while [ -s $SIGNIN ]; do
+		read -r ip until _ < $SIGNIN
+		sleep 10; n=$((n + 1))
+		[ -s $SIGNIN ] || return 0
+		if [ "$(date +%s)" -ge "$until" ]; then
+			log "sign-in time is up"; end; return 0
+		fi
+		# Give the person a moment before checking (the portal may need a few clicks).
+		[ $n -ge 2 ] && [ "$(check)" = online ] && { log "signed in"; end; return 0; }
+	done
+}
+
+end() {
+	[ -s $SIGNIN ] || { [ "$1" = quiet ] || rules_off; return 0; }
+	rm -f $SIGNIN
+	rules_off
+	[ "$1" = quiet ] && return 0
+	uplink && write_state "$(jsonfilter -i $STATE -e '@.state' 2>/dev/null)" "$(jsonfilter -i $STATE -e '@.portal' 2>/dev/null)"
+	vpn_reconnect
+	if [ "$(jsonfilter -i $STATE -e '@.state' 2>/dev/null)" = online ]; then
+		/usr/libexec/roam/notify event vpn "Signed in to the network" \
+			"The sign-in worked. Protection (VPN, kill switch, encrypted DNS) is back on for all devices." \
+			--priority 2 --tags white_check_mark --key "portal signed in" --cooldown 300 >/dev/null 2>&1
+	fi
+	log "sign-in mode ended"
+}
+
+case "$1" in
+	check) check >/dev/null; cat $STATE ;;
+	signin) signin "$2" ;;
+	end) end ;;
+	watch) watch ;;
+	status) cat $STATE 2>/dev/null || echo '{"state":"unknown"}' ;;
+	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

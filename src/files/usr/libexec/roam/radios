@@ -1,0 +1,111 @@
+#!/bin/sh
+# Wi-Fi radio helpers.
+#
+#   radios added <phy>   a Wi-Fi adapter was plugged in while the router runs (called by the
+#                        host's roam-hotplug after it moved the radio in: a container gets
+#                        no hotplug events, so OpenWrt would otherwise never notice it)
+#   radios aplimits      JSON {"<radio>": <networks it can broadcast at once>, ...}
+
+. /lib/functions.sh
+
+phy_of() {   # phy_of <radio section>: its phy name, if the adapter is present
+	local path p
+	path=$(uci -q get wireless.$1.path); [ -n "$path" ] || return 1
+	for p in /sys/class/ieee80211/*; do
+		[ -e "$p" ] || continue
+		case "$(readlink -f $p/device)" in */"$path") basename "$p"; return 0 ;; esac
+	done
+	return 1
+}
+
+aplimit() {   # aplimit <phy>: how many access points the radio supports at once
+	iw phy "$1" info 2>/dev/null | awk '
+		/Supported interface modes/ { m = 1; next }
+		m && /^\t\t \* AP$/ { ap = 1 }
+		m && !/^\t\t \*/ { m = 0 }
+		/valid interface combinations/ { c = 1; next }
+		c && /^\t[^\t]/ { c = 0 }
+		c {
+			s = $0
+			while (match(s, /#\{[^}]*\} <= [0-9]+/)) {
+				g = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+				n = g; sub(/.*<= /, "", n)
+				if (g ~ /[{ ,]AP[ ,}]/ && n + 0 > max) max = n + 0
+			}
+		}
+		END { if (!ap) print 0; else print (max ? max : 1) }'
+}
+
+aplimits() {
+	local out="" r p
+	for r in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+		p=$(phy_of $r) || continue
+		out="$out${out:+,}\"$r\":$(aplimit $p)"
+	done
+	echo "{$out}"
+}
+
+added() {
+	local phy=$1 ap new="" r
+	sleep 2
+	# Radio list (/etc/board.json) and a wifi-device section for an adapter never seen before.
+	/sbin/wifi config
+	logger -t roam "Wi-Fi adapter $phy plugged in"
+	# "wifi config" also adds a placeholder network (default_radioN, "OpenWrt", off) for a
+	# new radio: Roam's networks are ap/guest/iot/wwan, so drop it (as wifi-setup does).
+	for r in $(uci -q show wireless | sed -n 's/^wireless\.\(default_radio[0-9]*\)=wifi-iface$/\1/p'); do
+		uci -q delete wireless.$r
+	done
+	uci commit wireless
+	# First boot: the one-time setup (wifi-setup) assigns the radios.
+	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || exit 0
+
+	# The access point's adapter is gone and an adapter appeared in another USB port: the
+	# access point moves to it. (Same port: the existing radio section already fits.)
+	ap=$(uci -q get wireless.ap.device)
+	if [ -n "$ap" ] && ! phy_of "$ap" >/dev/null; then
+		for r in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+			[ "$(phy_of $r)" = "$phy" ] && new=$r
+		done
+		if [ -n "$new" ] && [ "$new" != "$(uci -q get wireless.wwan.device)" ]; then
+			for r in ap guest iot; do uci -q get wireless.$r >/dev/null && uci set wireless.$r.device="$new"; done
+			uci set wireless.$new.disabled='0'
+			case "$(uci -q get wireless.$new.country)" in ''|00) uci set wireless.$new.country='US' ;; esac
+			# As in wifi-setup: 5 GHz instead of 6 GHz (WPA3 only, invisible to older
+			# devices), and a fixed channel (some USB chips have no automatic selection).
+			[ "$(uci -q get wireless.$new.band)" = 6g ] && uci set wireless.$new.band='5g'
+			case "$(uci -q get wireless.$new.band)" in
+				5g) uci set wireless.$new.channel='36' ;;
+				2g) uci set wireless.$new.channel='6' ;;
+			esac
+			uci commit wireless
+			uci set roam.main.ap_radio="$new"; uci commit roam
+			logger -t roam "access point moved from $ap to the new adapter ($new)"
+		fi
+	fi
+
+	# A network the adapter can't carry (it broadcasts fewer networks at once than are
+	# turned on) would keep all of them down: keep My Wi-Fi, turn the others off.
+	ap=$(uci -q get wireless.ap.device)
+	if [ "$(aplimit "$phy")" = 1 ] && [ "$(phy_of "$ap")" = "$phy" ]; then
+		for r in guest iot; do
+			if [ "$(uci -q get wireless.$r.disabled)" = 0 ]; then
+				uci set wireless.$r.disabled='1'
+				logger -t roam "this Wi-Fi adapter broadcasts one network at a time: $r Wi-Fi turned off"
+			fi
+		done
+		uci commit wireless
+	fi
+
+	# hostapd still holds the unplugged adapter's network (and retries it forever): restart
+	# the Wi-Fi daemons, then bring every radio up again.
+	/etc/init.d/wpad restart
+	sleep 2
+	/sbin/wifi
+}
+
+case "$1" in
+	added) [ -n "$2" ] && [ -e "/sys/class/ieee80211/$2" ] || exit 1; added "$2" ;;
+	aplimits) aplimits ;;
+	*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

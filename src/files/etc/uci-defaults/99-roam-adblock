@@ -1,0 +1,33 @@
+#!/bin/sh
+# Ad and tracker blocking (adblock): off until turned on in Security. Once Roam has set it
+# up (adblock.global.roam_setup), user changes are kept.
+#  - DNS backend dnsmasq (also covers encrypted DNS and the VPN: dnsmasq answers first)
+#  - Standard: HaGeZi Multi PRO (ads, trackers, malware, phishing; very few false blocks).
+#    adb_hag_feed values are paths below the feed URL (see /etc/adblock/adblock.categories)
+#  - no reports/mail, start delayed a little at boot; failed downloads are retried when an
+#    uplink comes up (hotplug 45-roam-adblock) and daily
+
+[ -f /etc/config/adblock ] || exit 0
+if [ "$(uci -q get adblock.global.roam_setup)" != 1 ]; then
+	uci -q batch <<'B'
+set adblock.global.adb_enabled='0'
+set adblock.global.adb_dns='dnsmasq'
+set adblock.global.adb_report='0'
+set adblock.global.adb_mail='0'
+set adblock.global.adb_safesearch='0'
+set adblock.global.adb_triggerdelay='20'
+set adblock.global.adb_fetchretry='3'
+delete adblock.global.adb_feed
+add_list adblock.global.adb_feed='hagezi'
+delete adblock.global.adb_hag_feed
+add_list adblock.global.adb_hag_feed='wildcard/pro-onlydomains.txt'
+set adblock.global.roam_setup='1'
+commit adblock
+B
+fi
+/etc/init.d/adblock stop >/dev/null 2>&1
+[ "$(uci -q get adblock.global.adb_enabled)" = 1 ] || /etc/init.d/adblock disable
+
+touch /etc/crontabs/root
+grep -q 'roam/adblock refresh' /etc/crontabs/root || echo "$(awk 'BEGIN{srand(); print int(rand()*60)}') 5 * * * /usr/libexec/roam/adblock refresh" >> /etc/crontabs/root
+exit 0

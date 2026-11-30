@@ -214,6 +214,15 @@ input[type=text], input[type=password], input:not([type]), select, textarea, .cb
 #maincontent > .roam-alert h4 { margin: 0; font-size: 14px; color: var(--roam-alert-fg); grid-column: 1; }
 #maincontent > .roam-alert p { margin: 0; grid-column: 1; }
 #maincontent > .roam-alert > .right { grid-column: 2; grid-row: 1 / span 2; float: none; }
+/* Alert inside a card (hotel sign-in) */
+.roam-card .roam-alert {
+	padding: 12px 14px; margin: 0 0 12px; border-radius: 10px;
+	background: var(--roam-alert-bg); border: 1px solid var(--roam-alert-line); border-left: 4px solid var(--roam-warn);
+	color: var(--roam-alert-fg);
+}
+.roam-card .roam-alert strong { display: block; margin-bottom: 4px; }
+.roam-card .roam-alert p { margin: 0; }
+.roam-card .roam-alert .roam-actions { padding: 0; border: 0; }
 .roam-card .alert-message.warning { background: var(--roam-alert-bg); border: 1px solid var(--roam-alert-line); color: var(--roam-alert-fg); font-size: 13px; padding: 10px 12px; text-shadow: none; }
 
 /* ---------- Roam page components ---------- */

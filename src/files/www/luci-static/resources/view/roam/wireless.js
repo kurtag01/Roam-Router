@@ -3,9 +3,10 @@
 'require network';
 'require uci';
 'require ui';
+'require fs';
 'require roam.common as rc';
 
-/* Broadcast networks (main + guest), their MAC addresses (BSSID), and which radio
+/* Broadcast networks (main, guest, smart devices), their MAC addresses (BSSID), and which radio
    does what (broadcasting vs. connecting to the Internet). */
 
 const SECURITY = [
@@ -51,13 +52,28 @@ return view.extend({
 		return Promise.all([
 			uci.load([ 'wireless', 'roam' ]),
 			network.getWifiDevices(),
-			network.getWifiNetworks()
-		]);
+			network.getWifiNetworks(),
+			/* How many networks each radio can broadcast at once (some adapters: one). */
+			L.resolveDefault(fs.exec_direct('/usr/libexec/roam/radios', [ 'aplimits' ], 'json'), {})
+		]).then((d) => { this.apLimits = d[3] || {}; return d; });
 	},
 
-	ssidCard(sid, title, icon, wifis) {
+	/* A message if turning these networks on would exceed what the radio can broadcast at
+	   once (on: {ap, guest, iot} -> true/false; radio: the radio carrying them). */
+	tooManyNetworks(on, radio) {
+		const max = (this.apLimits || {})[radio];
+		const names = { ap: 'My Wi-Fi', guest: 'Guest Wi-Fi', iot: 'Smart devices Wi-Fi' };
+		const list = [ 'ap', 'guest', 'iot' ].filter((x) => on[x]);
+		if (!max || list.length <= max) return null;
+		return 'This Wi-Fi adapter can broadcast only ' + (max == 1 ? 'one network' : max + ' networks') +
+			' at a time, and this would turn on ' + list.length + ' (' + list.map((x) => names[x]).join(', ') +
+			'). Turn one off first, or use an adapter that supports several networks (see the list of adapters in the Roam README).';
+	},
+
+	ssidCard(sid, title, icon, wifis, opts) {
 		const s = uci.get('wireless', sid);
 		if (!s) return '';
+		opts = opts || {};
 		const w = wifis.filter((x) => x.getName() == sid)[0];
 		const enabled = s.disabled != '1';
 		const live = w && w.isUp() ? w.getActiveBSSID() : null;
@@ -77,6 +93,14 @@ return view.extend({
 		const save = () => {
 			if (!ssid.value || ssid.value.length > 32) return rc.note('The network name must be 1 to 32 characters.', 'warning');
 			if (enc.value != 'none' && (key.value.length < 8 || key.value.length > 63)) return rc.note('The Wi-Fi password must be 8 to 63 characters.', 'warning');
+			if (on.checked && enc.value != 'none' && /^roam-(pi|guest|devices)-setup$/.test(key.value))
+				return rc.note('Choose your own Wi-Fi password: the setup password is the same on every Roam router.', 'warning');
+			if (on.checked) {
+				const want = {};
+				[ 'ap', 'guest', 'iot' ].forEach((x) => { want[x] = (x == sid) || (uci.get('wireless', x) && uci.get('wireless', x, 'disabled') != '1'); });
+				const msg = this.tooManyNetworks(want, uci.get('wireless', sid, 'device'));
+				if (msg) return rc.note(msg, 'warning');
+			}
 			let m;
 			try { m = mac.getValue(); } catch (e) { return rc.note(e.message, 'warning'); }
 
@@ -88,7 +112,8 @@ return view.extend({
 			else uci.unset('wireless', sid, 'ieee80211w');
 			if (hidden.checked) uci.set('wireless', sid, 'hidden', '1'); else uci.unset('wireless', sid, 'hidden');
 			if (m) uci.set('wireless', sid, 'macaddr', m); else uci.unset('wireless', sid, 'macaddr');
-			return (m != (s.macaddr || '')) ? rc.applyMac(sid, m) : rc.apply();
+			return Promise.resolve(opts.beforeApply ? opts.beforeApply(on.checked) : null)
+				.then(() => (m != (s.macaddr || '')) ? rc.applyMac(sid, m) : rc.apply());
 		};
 
 		return rc.card({ icon: icon, title: title, off: !enabled,
@@ -100,11 +125,35 @@ return view.extend({
 				keyField,
 				field('Hidden', E('label', {}, [ hidden, ' Don\'t show the name in network lists' ])),
 				sid == 'guest' ? E('p', { 'class': 'roam-muted roam-small' }, [ 'Guests get Internet access only: they cannot see each other, your devices, or this router\'s settings.' ]) : '',
+				opts.extra || '',
 				E('div', { 'class': 'roam-section-title' }, [ 'MAC address (BSSID)' ]),
 				live ? E('p', { 'class': 'roam-small roam-muted' }, [ 'Currently broadcasting as ', E('span', { 'class': 'roam-mono' }, [ live ]) ]) : '',
 				mac.node
 			],
 			actions: [ E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, save) }, [ 'Save' ]) ]
+		});
+	},
+
+	/* Smart devices (TVs, streaming sticks, cameras): their own network that cannot reach
+	   your laptop and phone. Firewall + discovery: /usr/libexec/roam/iot. */
+	iotCard(wifis) {
+		if (!uci.get('wireless', 'iot')) return '';
+		const inet = E('input', { 'type': 'checkbox', 'checked': uci.get('roam', 'iot', 'internet') != '0' ? '' : null });
+		const disc = E('input', { 'type': 'checkbox', 'checked': uci.get('roam', 'iot', 'discover') != '0' ? '' : null });
+		const extra = E('div', {}, [
+			E('p', { 'class': 'roam-muted roam-small' }, [ 'For TVs, streaming sticks, cameras, smart plugs and other gadgets. They cannot reach your laptop, phone, guests or this router\'s settings, so a hacked gadget cannot get at them. Your main network can still reach the gadgets.' ]),
+			field('Internet', E('label', {}, [ inet, ' Devices may use the Internet' ]), 'Turn off for gadgets that only need to work at home or in the room (for example a camera you only view locally).'),
+			field('Discovery', E('label', {}, [ disc, ' Let devices on My Wi-Fi find them' ]), 'Needed to cast to a TV or streaming stick, use AirPlay or find a printer from your phone. Casting starts from your phone; a few apps that need the gadget to connect back to the phone may not work.')
+		]);
+		return this.ssidCard('iot', 'Smart devices Wi-Fi', 'cpu', wifis, {
+			extra: extra,
+			beforeApply: (on) => {
+				const i = inet.checked ? '1' : '0', d = disc.checked ? '1' : '0';
+				if (!uci.get('roam', 'iot')) uci.add('roam', 'iot', 'iot');
+				uci.set('roam', 'iot', 'internet', i);
+				uci.set('roam', 'iot', 'discover', d);
+				return fs.exec('/usr/libexec/roam/iot', [ 'schedule', i, d, on ? '0' : '1' ]).catch(() => null);
+			}
 		});
 	},
 
@@ -124,7 +173,9 @@ return view.extend({
 		const powerSel = sel(powerOpts, level);
 		const apWifi = (wifis || []).filter((w) => w.getName() == 'ap')[0];
 		const nowDbm = apWifi && apWifi.isUp() ? apWifi.getTXPower() : null;
-		const nowText = nowDbm != null
+		/* Some drivers (MediaTek MT7921) report a fixed 3 dBm in access-point mode whatever
+		   the real power: don't show that. */
+		const nowText = (nowDbm != null && nowDbm > 3)
 			? 'Right now the radio reports ' + nowDbm + ' dBm (' + Math.round(Math.pow(10, nowDbm / 10)) + ' mW).' : '';
 
 		const rows = radios.map((r) => {
@@ -158,6 +209,10 @@ return view.extend({
 			table.querySelectorAll('.roam-ch').forEach((s) => uci.set('wireless', s.getAttribute('data-radio'), 'channel', s.value));
 
 			const ap = apSel.value, sta = staSel.value;
+			const on = {};
+			[ 'ap', 'guest', 'iot' ].forEach((x) => { on[x] = !!uci.get('wireless', x) && uci.get('wireless', x, 'disabled') != '1'; });
+			const msg = this.tooManyNetworks(on, ap);
+			if (msg) return rc.note(msg, 'warning');
 			/* Broadcast power goes with the broadcasting radio; a radio that no longer
 			   broadcasts goes back to full power (unless it was a custom value). */
 			const pw = POWER.filter((p) => p[0] == powerSel.value)[0];
@@ -167,7 +222,7 @@ return view.extend({
 			const oldAp = uci.get('wireless', 'ap', 'device');
 			if (oldAp && oldAp != ap && powerLevel(uci.get('wireless', oldAp, 'txpower')) != 'custom')
 				uci.unset('wireless', oldAp, 'txpower');
-			[ 'ap', 'guest' ].forEach((x) => { if (uci.get('wireless', x)) uci.set('wireless', x, 'device', ap); });
+			[ 'ap', 'guest', 'iot' ].forEach((x) => { if (uci.get('wireless', x)) uci.set('wireless', x, 'device', ap); });
 			if (uci.get('wireless', 'wwan')) uci.set('wireless', 'wwan', 'device', sta);
 			[ ap, sta ].forEach((r) => uci.set('wireless', r, 'disabled', '0'));
 			uci.set('roam', 'main', 'ap_radio', ap);
@@ -180,7 +235,7 @@ return view.extend({
 			E('div', { 'class': 'roam-section-title' }, [ 'Roles' ]),
 			field('Broadcast my Wi-Fi with', apSel, 'The radio your phones and laptops connect to.'),
 			field('Broadcast power', powerSel, E('span', {}, [
-				'How far My Wi-Fi and Guest Wi-Fi reach. Lower power keeps the networks from being seen (and attacked) far outside your room, and uses less energy; High gives the best range and speed at a distance.',
+				'How far this router\'s Wi-Fi networks reach. Lower power keeps the networks from being seen (and attacked) far outside your room, and uses less energy; High gives the best range and speed at a distance.',
 				nowText ? E('br') : '', nowText ])),
 			field('Connect to Internet with', staSel, 'The radio used by the Repeater to join hotel/home Wi-Fi. Using a different radio than above gives the best speed.'),
 			E('p', { 'class': 'roam-muted roam-small' }, [ 'If both roles use the same radio, your Wi-Fi follows the channel of the network you are connected to, and the broadcast power also applies to the connection to the Internet.' ])
@@ -193,7 +248,8 @@ return view.extend({
 			E('p', { 'class': 'roam-intro' }, [ 'The Wi-Fi networks this router broadcasts for your devices. To connect the router itself to a Wi-Fi network, use Internet › Repeater.' ]),
 			E('div', { 'class': 'roam-grid' }, [
 				this.ssidCard('ap', 'My Wi-Fi', 'wifi', wifis),
-				this.ssidCard('guest', 'Guest Wi-Fi', 'guest', wifis)
+				this.ssidCard('guest', 'Guest Wi-Fi', 'guest', wifis),
+				this.iotCard(wifis)
 			]),
 			this.radiosCard(radios, wifis)
 		]);

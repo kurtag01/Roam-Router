@@ -1,0 +1,102 @@
+#!/bin/sh
+# Smart-device network (uci network.iot, firewall zone "iot", Wi-Fi wireless.iot).
+#
+#   iot apply        apply roam.iot settings: internet 0|1 (may devices reach the Internet)
+#                    and discover 0|1 (may devices on your main network find them: casting,
+#                    AirPlay, printers; an mDNS reflector between the two networks)
+#   iot schedule <internet> <discover> <wifi disabled>
+#                    apply once LuCI has committed these values (Wireless page)
+#   iot wifi-iface   create the Wi-Fi network if missing (off; same radio as "My Wi-Fi")
+#   iot status       JSON: wifi on/off, ssid, devices, internet, discover
+
+AVAHI_CONF=/etc/avahi/avahi-daemon.conf
+
+wifi_iface() {
+	uci -q get wireless.iot >/dev/null && return 0
+	uci -q get wireless.ap >/dev/null || return 0
+	local ssid
+	ssid=$(uci -q get wireless.ap.ssid)
+	uci batch <<-EOF
+		set wireless.iot=wifi-iface
+		set wireless.iot.device='$(uci -q get wireless.ap.device)'
+		set wireless.iot.mode='ap'
+		set wireless.iot.network='iot'
+		set wireless.iot.ssid='$(printf '%s' "${ssid:-Roam}" | cut -c1-24 | tr -d "'")-Devices'
+		set wireless.iot.encryption='psk2'
+		set wireless.iot.key='roam-devices-setup'
+		set wireless.iot.disabled='1'
+	EOF
+	uci commit wireless
+}
+
+# mDNS reflector (avahi) between the main network and the smart-device network.
+avahi() {   # avahi on|off
+	[ -x /etc/init.d/avahi-daemon ] || return 0
+	if [ "$1" = on ]; then
+		[ -f $AVAHI_CONF ] || return 0
+		# Only on the two networks (never the hotel's), relay between them, and announce
+		# nothing about the router itself.
+		sed -i -e 's/^#\{0,1\}allow-interfaces=.*/allow-interfaces=br-lan,br-iot/' \
+			-e 's/^#\{0,1\}enable-reflector=.*/enable-reflector=yes/' \
+			-e 's/^#\{0,1\}disable-publishing=.*/disable-publishing=yes/' \
+			-e 's/^#\{0,1\}publish-workstation=.*/publish-workstation=no/' $AVAHI_CONF
+		grep -q '^allow-interfaces=' $AVAHI_CONF || sed -i '/^\[server\]/a allow-interfaces=br-lan,br-iot' $AVAHI_CONF
+		grep -q '^enable-reflector=' $AVAHI_CONF || sed -i '/^\[reflector\]/a enable-reflector=yes' $AVAHI_CONF
+		grep -q '^disable-publishing=' $AVAHI_CONF || sed -i '/^\[publish\]/a disable-publishing=yes' $AVAHI_CONF
+		/etc/init.d/avahi-daemon enable
+		/etc/init.d/avahi-daemon restart >/dev/null 2>&1
+	else
+		/etc/init.d/avahi-daemon stop >/dev/null 2>&1
+		/etc/init.d/avahi-daemon disable
+	fi
+}
+
+apply() {
+	local inet disc wifi
+	inet=$(uci -q get roam.iot.internet); disc=$(uci -q get roam.iot.discover)
+	wifi=$(uci -q get wireless.iot.disabled)
+	if [ "$inet" = 0 ]; then uci -q delete firewall.roam_iot_noinet.enabled; else uci set firewall.roam_iot_noinet.enabled='0'; fi
+	if [ "$disc" = 0 ]; then uci set firewall.roam_iot_mdns.enabled='0'; else uci -q delete firewall.roam_iot_mdns.enabled; fi
+	uci commit firewall
+	/etc/init.d/firewall reload >/dev/null 2>&1
+	# Discovery only matters while the network is on.
+	if [ "$disc" != 0 ] && [ "$wifi" = 0 ]; then avahi on; else avahi off; fi
+	# Devices already connected keep old connections otherwise.
+	[ "$inet" = 0 ] && conntrack -D -s 192.168.7.0/24 >/dev/null 2>&1
+	return 0
+}
+
+status() {
+	local n=0
+	[ -f /tmp/dhcp.leases ] && n=$(awk '$3 ~ /^192\.168\.7\./' /tmp/dhcp.leases | wc -l)
+	printf '{"wifi":"%s","internet":"%s","discover":"%s","devices":%s,"discovery_installed":%s}\n' \
+		"$([ "$(uci -q get wireless.iot.disabled)" = 0 ] && echo on || echo off)" \
+		"$(uci -q get roam.iot.internet)" "$(uci -q get roam.iot.discover)" "$n" \
+		"$([ -x /etc/init.d/avahi-daemon ] && echo true || echo false)"
+}
+
+# The Wireless page saves through LuCI's apply (with rollback): wait until the new
+# values are committed, then apply them.
+schedule() {   # schedule <internet> <discover> <wifi disabled>
+	case "$1$2$3" in [01][01][01]) ;; *) exit 1 ;; esac
+	(
+		i=0
+		while [ $i -lt 90 ]; do
+			[ "$(uci -q -t /var/run/roam-nodelta get roam.iot.internet)" = "$1" ] &&
+			[ "$(uci -q -t /var/run/roam-nodelta get roam.iot.discover)" = "$2" ] &&
+			[ "$(uci -q -t /var/run/roam-nodelta get wireless.iot.disabled)" = "$3" ] && break
+			sleep 1; i=$((i + 1))
+		done
+		[ $i -lt 90 ] || exit 0
+		sleep 3
+		apply
+	) </dev/null >/dev/null 2>&1 &
+}
+
+case "$1" in
+	apply) apply ;;
+	schedule) schedule "$2" "$3" "$4" ;;
+	wifi-iface) wifi_iface ;;
+	status) status ;;
+	*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

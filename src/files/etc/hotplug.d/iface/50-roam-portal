@@ -1,0 +1,5 @@
+#!/bin/sh
+# A new uplink may hold us at a hotel sign-in page: check right away.
+case "$ACTION" in ifup) ;; *) exit 0 ;; esac
+case "$INTERFACE" in wan|wwan|tether|tether_ios) ;; *) exit 0 ;; esac
+( sleep 4; /usr/libexec/roam/portal check >/dev/null ) </dev/null >/dev/null 2>&1 &

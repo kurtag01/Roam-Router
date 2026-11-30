@@ -91,6 +91,15 @@ set wireless.guest.key='roam-guest-setup'
 set wireless.guest.isolate='1'
 set wireless.guest.disabled='1'
 
+set wireless.iot=wifi-iface
+set wireless.iot.device='$ap'
+set wireless.iot.mode='ap'
+set wireless.iot.network='iot'
+set wireless.iot.ssid='$ssid-Devices'
+set wireless.iot.encryption='psk2'
+set wireless.iot.key='roam-devices-setup'
+set wireless.iot.disabled='1'
+
 set wireless.wwan=wifi-iface
 set wireless.wwan.device='$sta'
 set wireless.wwan.mode='sta'
