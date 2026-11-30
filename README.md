@@ -2,7 +2,7 @@
 
 Stock **OpenWrt 25.12.6** (same packages, kernel and security updates as the official
 image) with a simpler, card-based web interface laid out like a commercial travel router.
-It has no GL.iNet software or artwork. The full OpenWrt interface (LuCI) is still there,
+The full OpenWrt interface (LuCI) is still there,
 under **Advanced Settings** in the sidebar.
 
 **Download:** the newest images are on the [Releases page](https://github.com/kurtag01/Roam-Router/releases/latest):
@@ -25,7 +25,7 @@ from Advanced Settings › System › Backup / Flash Firmware.
 
 ## First start
 
-1. Plug the Panda adapter in **before** powering on. The first boot takes about 1–2 minutes.
+1. Plug the USB wireless adapter in **before** powering on. The first boot takes about 1–2 minutes.
 2. Connect to the router:
    - **Wi-Fi:** `Roam-XXXX` (the last 4 characters of the Pi's Ethernet MAC), password `roam-pi-setup`.
    - **Cable:** use the Ethernet port.
