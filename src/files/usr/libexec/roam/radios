@@ -4,6 +4,8 @@
 #   radios added <phy>   a Wi-Fi adapter was plugged in while the router runs (called by the
 #                        host's roam-hotplug after it moved the radio in: a container gets
 #                        no hotplug events, so OpenWrt would otherwise never notice it)
+#   radios boot          after start-up: the access point's adapter was swapped while the
+#                        router was off (called by wifi-setup)
 #   radios aplimits      JSON {"<radio>": <networks it can broadcast at once>, ...}
 
 . /lib/functions.sh
@@ -45,18 +47,57 @@ aplimits() {
 	echo "{$out}"
 }
 
+radio_names() { uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'; }
+
+# "wifi config" also adds a placeholder network (default_radioN, "OpenWrt", off) for a new
+# radio: Roam's networks are ap/guest/iot/wwan, so drop it (as wifi-setup does).
+drop_placeholders() {
+	local r
+	for r in $(uci -q show wireless | sed -n 's/^wireless\.\(default_radio[0-9]*\)=wifi-iface$/\1/p'); do
+		uci -q delete wireless.$r
+	done
+	uci commit wireless
+}
+
+adopt() {   # adopt <radio>: the access point moves to this radio (its own adapter is gone)
+	local new=$1 old r
+	old=$(uci -q get wireless.ap.device)
+	for r in ap guest iot; do uci -q get wireless.$r >/dev/null && uci set wireless.$r.device="$new"; done
+	uci set wireless.$new.disabled='0'
+	case "$(uci -q get wireless.$new.country)" in ''|00) uci set wireless.$new.country='US' ;; esac
+	# As in wifi-setup: 5 GHz instead of 6 GHz (WPA3 only, invisible to older
+	# devices), and a fixed channel (some USB chips have no automatic selection).
+	[ "$(uci -q get wireless.$new.band)" = 6g ] && uci set wireless.$new.band='5g'
+	case "$(uci -q get wireless.$new.band)" in
+		5g) uci set wireless.$new.channel='36' ;;
+		2g) uci set wireless.$new.channel='6' ;;
+	esac
+	uci commit wireless
+	uci set roam.main.ap_radio="$new"; uci commit roam
+	logger -t roam "access point moved from $old to the new adapter ($new)"
+}
+
+# A network the adapter can't carry (it broadcasts fewer networks at once than are turned
+# on) would keep all of them down: keep My Wi-Fi, turn the others off.
+one_network() {   # one_network <phy of the access point>
+	local r
+	[ "$(aplimit "$1")" = 1 ] || return 0
+	for r in guest iot; do
+		if [ "$(uci -q get wireless.$r.disabled)" = 0 ]; then
+			uci set wireless.$r.disabled='1'
+			logger -t roam "this Wi-Fi adapter broadcasts one network at a time: $r Wi-Fi turned off"
+		fi
+	done
+	uci commit wireless
+}
+
 added() {
 	local phy=$1 ap new="" r
 	sleep 2
 	# Radio list (/etc/board.json) and a wifi-device section for an adapter never seen before.
 	/sbin/wifi config
 	logger -t roam "Wi-Fi adapter $phy plugged in"
-	# "wifi config" also adds a placeholder network (default_radioN, "OpenWrt", off) for a
-	# new radio: Roam's networks are ap/guest/iot/wwan, so drop it (as wifi-setup does).
-	for r in $(uci -q show wireless | sed -n 's/^wireless\.\(default_radio[0-9]*\)=wifi-iface$/\1/p'); do
-		uci -q delete wireless.$r
-	done
-	uci commit wireless
+	drop_placeholders
 	# First boot: the one-time setup (wifi-setup) assigns the radios.
 	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || exit 0
 
@@ -64,38 +105,13 @@ added() {
 	# access point moves to it. (Same port: the existing radio section already fits.)
 	ap=$(uci -q get wireless.ap.device)
 	if [ -n "$ap" ] && ! phy_of "$ap" >/dev/null; then
-		for r in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+		for r in $(radio_names); do
 			[ "$(phy_of $r)" = "$phy" ] && new=$r
 		done
-		if [ -n "$new" ] && [ "$new" != "$(uci -q get wireless.wwan.device)" ]; then
-			for r in ap guest iot; do uci -q get wireless.$r >/dev/null && uci set wireless.$r.device="$new"; done
-			uci set wireless.$new.disabled='0'
-			case "$(uci -q get wireless.$new.country)" in ''|00) uci set wireless.$new.country='US' ;; esac
-			# As in wifi-setup: 5 GHz instead of 6 GHz (WPA3 only, invisible to older
-			# devices), and a fixed channel (some USB chips have no automatic selection).
-			[ "$(uci -q get wireless.$new.band)" = 6g ] && uci set wireless.$new.band='5g'
-			case "$(uci -q get wireless.$new.band)" in
-				5g) uci set wireless.$new.channel='36' ;;
-				2g) uci set wireless.$new.channel='6' ;;
-			esac
-			uci commit wireless
-			uci set roam.main.ap_radio="$new"; uci commit roam
-			logger -t roam "access point moved from $ap to the new adapter ($new)"
-		fi
+		[ -n "$new" ] && [ "$new" != "$(uci -q get wireless.wwan.device)" ] && adopt "$new"
 	fi
-
-	# A network the adapter can't carry (it broadcasts fewer networks at once than are
-	# turned on) would keep all of them down: keep My Wi-Fi, turn the others off.
 	ap=$(uci -q get wireless.ap.device)
-	if [ "$(aplimit "$phy")" = 1 ] && [ "$(phy_of "$ap")" = "$phy" ]; then
-		for r in guest iot; do
-			if [ "$(uci -q get wireless.$r.disabled)" = 0 ]; then
-				uci set wireless.$r.disabled='1'
-				logger -t roam "this Wi-Fi adapter broadcasts one network at a time: $r Wi-Fi turned off"
-			fi
-		done
-		uci commit wireless
-	fi
+	[ "$(phy_of "$ap")" = "$phy" ] && one_network "$phy"
 
 	# hostapd still holds the unplugged adapter's network (and retries it forever): restart
 	# the Wi-Fi daemons, then bring every radio up again.
@@ -104,8 +120,37 @@ added() {
 	/sbin/wifi
 }
 
+boot() {
+	local ap sta r new="" last=-1 stable=0 n=0 c
+	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || return 0
+	ap=$(uci -q get wireless.ap.device); sta=$(uci -q get wireless.wwan.device)
+	[ -n "$ap" ] || return 0
+	# USB adapters finish probing a few seconds after the start: the adapter may just be late.
+	while [ $n -lt 40 ]; do
+		# (Asked again each time: "added" may have moved it meanwhile.)
+		phy_of "$(uci -q get wireless.ap.device)" >/dev/null && return 0
+		c=$(ls /sys/class/ieee80211 2>/dev/null | wc -l)
+		if [ "$c" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
+		last=$c
+		[ "$c" -gt 0 ] && [ $stable -ge 10 ] && break
+		sleep 1; n=$((n + 1))
+	done
+	/sbin/wifi config
+	drop_placeholders
+	for r in $(radio_names); do
+		[ "$r" != "$sta" ] || continue
+		case "$(uci -q get wireless.$r.path)" in *usb*) ;; *) continue ;; esac
+		[ -z "$new" ] && phy_of "$r" >/dev/null && new=$r
+	done
+	[ -n "$new" ] || { logger -t roam "the access point's Wi-Fi adapter is missing"; return 0; }
+	adopt "$new"
+	one_network "$(phy_of "$new")"
+	/sbin/wifi up "$new"
+}
+
 case "$1" in
 	added) [ -n "$2" ] && [ -e "/sys/class/ieee80211/$2" ] || exit 1; added "$2" ;;
+	boot) boot ;;
 	aplimits) aplimits ;;
-	*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+	*) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

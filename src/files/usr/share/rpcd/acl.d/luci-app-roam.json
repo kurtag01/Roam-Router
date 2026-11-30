@@ -146,6 +146,9 @@
     ],
     "/usr/libexec/roam/radios": [
      "exec"
+    ],
+    "/usr/libexec/roam/autochannel": [
+     "exec"
     ]
    },
    "uci": [

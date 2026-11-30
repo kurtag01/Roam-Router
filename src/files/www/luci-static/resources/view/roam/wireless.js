@@ -198,6 +198,17 @@ return view.extend({
 			E('tbody', {}, rows)
 		]);
 
+		/* Automatic channel: /usr/libexec/roam/autochannel (on unless turned off). Picking a
+		   channel for the broadcasting radio by hand turns it off, or it could be moved again. */
+		const auto = E('input', { 'type': 'checkbox', 'checked': uci.get('roam', 'main', 'autochannel') != '0' ? '' : null });
+		const autoHint = E('span', { 'class': 'roam-small roam-muted' }, [ '' ]);
+		table.querySelectorAll('.roam-ch').forEach((s) => s.addEventListener('change', () => {
+			if (s.getAttribute('data-radio') != apSel.value || apSel.value == staSel.value || !auto.checked) return;
+			auto.checked = false;
+			autoHint.textContent = ' Turned off because you chose a channel yourself.';
+		}));
+		auto.addEventListener('change', () => { autoHint.textContent = ''; });
+
 		const save = () => {
 			let bad = false;
 			table.querySelectorAll('.roam-cc').forEach((i) => {
@@ -227,7 +238,9 @@ return view.extend({
 			[ ap, sta ].forEach((r) => uci.set('wireless', r, 'disabled', '0'));
 			uci.set('roam', 'main', 'ap_radio', ap);
 			uci.set('roam', 'main', 'sta_radio', sta);
-			return rc.apply();
+			uci.set('roam', 'main', 'autochannel', auto.checked ? '1' : '0');
+			return (auto.checked ? fs.exec('/usr/libexec/roam/autochannel', [ 'schedule' ]).catch(() => null) : Promise.resolve())
+				.then(() => rc.apply());
 		};
 
 		return rc.card({ icon: 'radio', title: 'Radios', cls: 'roam-wide', body: [
@@ -238,6 +251,8 @@ return view.extend({
 				'How far this router\'s Wi-Fi networks reach. Lower power keeps the networks from being seen (and attacked) far outside your room, and uses less energy; High gives the best range and speed at a distance.',
 				nowText ? E('br') : '', nowText ])),
 			field('Connect to Internet with', staSel, 'The radio used by the Repeater to join hotel/home Wi-Fi. Using a different radio than above gives the best speed.'),
+			field('Automatic channel', E('label', {}, [ auto, ' Avoid my Internet connection\'s channel', autoHint ]),
+				'Moves your Wi-Fi to other channels when it would share them with the Wi-Fi network this router is connected to, which makes both faster. Your devices disconnect for a few seconds when that happens. Needs two radios.'),
 			E('p', { 'class': 'roam-muted roam-small' }, [ 'If both roles use the same radio, your Wi-Fi follows the channel of the network you are connected to, and the broadcast power also applies to the connection to the Internet.' ])
 		], actions: [ E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, save) }, [ 'Save radios' ]) ] });
 	},

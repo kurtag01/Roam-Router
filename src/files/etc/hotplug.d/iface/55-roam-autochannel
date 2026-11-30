@@ -1,0 +1,4 @@
+#!/bin/sh
+# Joined a Wi-Fi network: move the router's own Wi-Fi if it is on the same channels.
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = wwan ] || exit 0
+/usr/libexec/roam/autochannel schedule

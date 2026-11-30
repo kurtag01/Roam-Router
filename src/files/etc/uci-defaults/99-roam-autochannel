@@ -1,0 +1,6 @@
+#!/bin/sh
+# Automatic channel (see /usr/libexec/roam/autochannel): the network we are connected to
+# can change its channel without reconnecting, so look now and then.
+touch /etc/crontabs/root
+grep -q 'roam/autochannel check' /etc/crontabs/root || echo '*/5 * * * * /usr/libexec/roam/autochannel check' >> /etc/crontabs/root
+exit 0

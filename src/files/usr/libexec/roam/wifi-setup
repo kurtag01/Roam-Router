@@ -7,7 +7,8 @@
 
 . /lib/functions.sh
 
-[ "$(uci -q get roam.main.wifi_done)" = "1" ] && [ "$1" != "force" ] && exit 0
+# Already set up: only look whether the adapter was swapped while the router was off.
+[ "$(uci -q get roam.main.wifi_done)" = "1" ] && [ "$1" != "force" ] && exec /usr/libexec/roam/radios boot
 
 # USB adapters finish probing a few seconds after boot: wait until the number of
 # radios has been stable for 6 seconds (max ~40 s).

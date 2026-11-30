@@ -1,0 +1,156 @@
+#!/bin/sh
+# Keep this router's own Wi-Fi off the channels of the network it is connected to: both
+# radios sit centimeters apart, and on the same channels they share the airtime.
+# Only with two radios (one radio can only be on one channel), only when the two really
+# overlap, and only to channels without radar rules. Off: roam.main.autochannel=0
+# (Wireless page, Radios card).
+#
+#   autochannel check      move the broadcast radio if it overlaps the uplink (cron, 5 min)
+#   autochannel schedule   check soon, in the background (uplink came up, settings saved)
+#   autochannel plan <band> <width> <hotspot center> <uplink center> <uplink width> "<channels>"
+#                          print the channel to move to, or nothing (the decision alone;
+#                          MHz; channels = those the radio may use)
+
+STATE=/tmp/run/roam-autochannel
+HOLD=600   # seconds between moves: an uplink that roams must not drag the hotspot along
+
+log() { logger -t roam "channel: $*"; }
+
+plan() {   # see above
+	awk -v band="$1" -v w="$2" -v hc="$3" -v uc="$4" -v uw="$5" -v list="$6" '
+	function abs(x) { return x < 0 ? -x : x }
+	function overlap(c1, w1, c2, w2) { return abs(c1 - c2) < (w1 + w2) / 2 }
+	# 5 GHz: center of the block of width w that channel c belongs to (0: not possible).
+	function center5(c,   base, last, n, i, first) {
+		n = w / 20
+		base = (c >= 149) ? 149 : 36; last = (c >= 149) ? 165 : 48
+		i = (c - base) / 4; first = base + 4 * (i - i % n)
+		if (first + 4 * (n - 1) > last) return 0
+		for (i = 0; i < n; i++) if (!((first + 4 * i) in ok)) return 0
+		return 5000 + 5 * (first + 2 * (n - 1))
+	}
+	function center2(c) {
+		if (!(c in ok)) return 0
+		if (w <= 20) return 2407 + 5 * c
+		return c == 1 ? 2422 : (c == 11 ? 2452 : 0)   # 40 MHz: upwards from 1, downwards from 11
+	}
+	BEGIN {
+		if (w + 0 < 20 || uw + 0 < 20 || hc + 0 == 0 || uc + 0 == 0) exit
+		if (!overlap(hc, w, uc, uw)) exit
+		n = split(list, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1
+		if (band == "5g") {
+			# The other half of the band first; a free spot in the same half as a fallback.
+			n = split(uc < 5500 ? "149 157 44 36" : "36 44 157 149", cand, " ")
+			for (i = 1; i <= n; i++) {
+				c = center5(cand[i])
+				if (c && !overlap(c, w, uc, uw)) { print cand[i]; exit }
+			}
+		} else if (band == "2g") {
+			n = split("1 6 11", cand, " "); best = 0
+			for (i = 1; i <= n; i++) {
+				c = center2(cand[i])
+				if (c && !overlap(c, w, uc, uw) && abs(c - uc) > best) { best = abs(c - uc); pick = cand[i] }
+			}
+			if (best) print pick
+		}
+	}'
+}
+
+# "<center> <width>" in MHz of an interface that is on the air.
+span() {
+	iw dev "$1" info 2>/dev/null | sed -n 's/.*channel .*width: \([0-9]*\) MHz.*center1: \([0-9]*\) MHz.*/\2 \1/p'
+}
+# Channels a radio may start a network on: allowed, no radar detection, no "no IR".
+allowed() {
+	iw phy "$1" channels 2>/dev/null | awk '
+		function out() { if (ch != "" && !bad) printf "%s ", ch }
+		/^[ \t]*\* [0-9.]+ MHz \[[0-9]+\]/ {
+			out(); bad = /disabled/ ? 1 : 0
+			ch = $0; sub(/^[^[]*\[/, "", ch); sub(/\].*/, "", ch)
+			f = $2 + 0; if (f < 2400 || f > 5900) bad = 1
+			next
+		}
+		/^Band/ { out(); ch = "" }
+		/[Rr]adar detection|[Nn]o IR/ { bad = 1 }
+		END { out() }'
+}
+on_air() { ubus call "hostapd.$1" get_status 2>/dev/null | grep -q '"status": "ENABLED"'; }
+# Is the radio really working? A radio whose USB link has failed still counts as "enabled",
+# but its airtime counter stands still. (No counter, or 0: the driver has none; assume yes.)
+airtime() { ubus call "hostapd.$1" get_status 2>/dev/null | jsonfilter -q -e '@.airtime.time'; }
+alive() {
+	local a b
+	a=$(airtime "$1"); [ "${a:-0}" -gt 0 ] 2>/dev/null || return 0
+	sleep 10
+	b=$(airtime "$1"); [ "$a" != "$b" ]
+}
+# A settings change that LuCI has applied but the browser has not confirmed yet is undone
+# if the browser loses the router: do not move the Wi-Fi it is connected through.
+pending() { [ -n "$(ls /var/run/rpcd/snapshot-files /var/run/rpcd/snapshot-delta 2>/dev/null | grep -v ':$')" ]; }
+uptime_s() { cut -d. -f1 /proc/uptime; }   # not the clock: it jumps when the time is set
+
+check() {
+	local ap sta st apif staif phy hs up hc hw uc uw band new old now last key i ok
+	[ "$(uci -q get roam.main.autochannel)" = 0 ] && return 0
+	ap=$(uci -q get wireless.ap.device); sta=$(uci -q get wireless.wwan.device)
+	[ -n "$ap" ] && [ -n "$sta" ] && [ "$ap" != "$sta" ] || return 0
+	[ "$(uci -q get wireless.wwan.disabled)" = 1 ] && return 0
+	band=$(uci -q get wireless.$ap.band)
+	case "$band" in 2g|5g) ;; *) return 0 ;; esac
+
+	st=$(ubus call network.wireless status 2>/dev/null)
+	staif=$(echo "$st" | jsonfilter -q -e "@['$sta'].interfaces[@.section='wwan'].ifname")
+	apif=$(echo "$st" | jsonfilter -q -e "@['$ap'].interfaces[@.config.mode='ap'].ifname" | head -1)
+	[ -n "$staif" ] && [ -n "$apif" ] && on_air "$apif" || return 0
+	iw dev "$staif" link 2>/dev/null | grep -q '^Connected' || return 0
+	up=$(span "$staif"); hs=$(span "$apif")
+	[ -n "$up" ] && [ -n "$hs" ] || return 0
+	uc=${up% *}; uw=${up#* }; hc=${hs% *}; hw=${hs#* }
+
+	phy=$(cat /sys/class/net/"$apif"/phy80211/name 2>/dev/null); [ -n "$phy" ] || return 0
+	new=$(plan "$band" "$hw" "$hc" "$uc" "$uw" "$(allowed "$phy")")
+	[ -n "$new" ] || return 0
+
+	now=$(uptime_s); last=$(cat $STATE.last 2>/dev/null)
+	[ -n "$last" ] && [ $((now - last)) -lt $HOLD ] && return 0
+	key="$ap $new $hw $uc $uw"
+	grep -qxF "$key" $STATE.failed 2>/dev/null && return 0
+	# Wait for the browser to confirm (or LuCI to undo) a change; someone else's half-made
+	# settings must not be saved along with ours.
+	i=0; while pending && [ $i -lt 120 ]; do sleep 2; i=$((i + 2)); done
+	pending && return 0
+	[ -z "$(uci -q changes wireless)" ] || return 0
+	[ "$(uci -q get roam.main.autochannel)" = 0 ] && return 0
+
+	old=$(uci -q get wireless.$ap.channel)
+	echo "$now" > $STATE.last
+	log "my Wi-Fi overlaps the Internet connection ($hc/$hw and $uc/$uw MHz): moving it to channel $new"
+	uci set wireless.$ap.channel="$new"; uci commit wireless
+	/sbin/wifi up "$ap"
+	i=0; ok=0
+	while [ $i -lt 45 ]; do
+		sleep 3; i=$((i + 3))
+		hs=$(span "$apif")
+		[ -n "$hs" ] && on_air "$apif" && [ "${hs% *}" != "$hc" ] && { ok=1; break; }
+	done
+	if [ $ok = 1 ]; then
+		sleep 5; alive "$apif" && return 0
+		log "my Wi-Fi is not transmitting on channel $new"
+	fi
+	# Not on the air there: back to where it worked, and do not try this again.
+	log "my Wi-Fi did not start on channel $new: going back to ${old:-auto}"
+	echo "$key" >> $STATE.failed
+	[ "$(uci -q get wireless.$ap.channel)" = "$new" ] || return 1   # changed by hand meanwhile
+	if [ -n "$old" ]; then uci set wireless.$ap.channel="$old"; else uci -q delete wireless.$ap.channel; fi
+	uci commit wireless
+	/sbin/wifi up "$ap"
+	return 1
+}
+
+mkdir -p /tmp/run
+case "$1" in
+	check) ( flock -n 9 || exit 0; check ) 9>$STATE.lock ;;
+	schedule) ( sleep 15; exec "$0" check ) </dev/null >/dev/null 2>&1 & ;;
+	plan) shift; plan "$@" ;;
+	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

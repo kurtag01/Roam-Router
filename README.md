@@ -60,6 +60,16 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 - **USB adapter + built-in Wi-Fi:** the USB adapter broadcasts your Wi-Fi, and the Pi's built-in radio connects to the upstream network.
 - **One radio only:** it does both, on the upstream network's channel.
 
+**Automatic channel** (two radios; Radios card, "Avoid my Internet connection's channel", on by default): when your Wi-Fi would share channels with the Wi-Fi network the router is connected to, the router moves yours: to the other half of the 5 GHz band (36 or 149), or to the farthest of 1, 6 and 11 on 2.4 GHz.
+- It checks when the router joins a network and every 5 minutes (`/usr/libexec/roam/autochannel`), moves only on a real overlap, at most every 10 minutes, never to radar channels, and never while a settings change is waiting to be confirmed. Devices disconnect for a few seconds.
+- If your Wi-Fi does not start on the new channel, or the radio's activity counter stands still (Panda RT5572 with a failing USB link), it goes back. Some drivers (MT7921) have no such counter.
+- Choosing a channel for the broadcasting radio by hand turns it off.
+- **Tested** on the Pi (Nighthawk A8000, uplink on 40 and on 157): moved both ways, held for 10 minutes, off switch, by reconnecting and by the 5-minute check; 4,624 channel combinations checked; failed moves with a simulated radio; the Wireless page in the VM.
+
+**A swapped adapter:** if the broadcasting adapter was replaced while the router was off, the router moves your Wi-Fi to the new USB adapter at start-up (`radios boot`).
+
+**Use a good power supply** (5.1 V, 3 A): with low voltage ("Undervoltage detected!" in the system log) a Panda RT5572 lost its USB link and stopped transmitting while the router still showed it as on.
+
 A Wi-Fi 6E adapter that would default to 6 GHz is set to 5 GHz, because 6 GHz only allows WPA3 and many devices can't see it.
 
 ## USB Wi-Fi adapters
