@@ -1,0 +1,20 @@
+#!/bin/bash
+# Downloads the app images by digest, so they are exactly the ones the release was built
+# and tested with, even if a publisher moves a version tag.
+#   apps-images pull <images.lock>   download (nothing in use changes)
+#   apps-images tag <images.lock>    give the downloaded images the names compose.yml uses
+# images.lock lines: <name:tag> <sha256:digest>
+# (compose.yml itself has no digests: "docker load" at the offline first start drops them,
+# and Docker would then try to download the images again.)
+set -euo pipefail
+cmd=${1:-} lock=${2:-}
+[[ $cmd == pull || $cmd == tag ]] && [[ -s $lock ]] || { echo "usage: apps-images pull|tag <images.lock>" >&2; exit 1; }
+while read -r name digest; do
+	[[ -n $name ]] || continue
+	[[ $name =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad line in $lock: $name $digest" >&2; exit 1; }
+	ref="${name%:*}@$digest"
+	case "$cmd" in
+		pull) docker pull -q "$ref" </dev/null ;;
+		tag) docker tag "$ref" "$name" ;;
+	esac
+done < "$lock"

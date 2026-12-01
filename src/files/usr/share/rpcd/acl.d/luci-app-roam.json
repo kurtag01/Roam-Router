@@ -149,6 +149,12 @@
     ],
     "/usr/libexec/roam/autochannel": [
      "exec"
+    ],
+    "/usr/libexec/roam/vpn-status": [
+     "exec"
+    ],
+    "/usr/libexec/roam/vpn-apply": [
+     "exec"
     ]
    },
    "uci": [

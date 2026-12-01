@@ -38,6 +38,13 @@ if [[ $MODE == host-bundle ]]; then
   cp "$HERE/output/container/roam-openwrt-arm64-rootfs.tar.gz" "$OUT/"
   release_info host > "$OUT/release"
   [[ -f $PUBKEY ]] && cp "$PUBKEY" "$OUT/release.pub"
+  # The app images are pinned by digest in src/host/apps/compose.yml. The Pi gets a
+  # compose.yml with plain versions plus images.lock with the digests (see apps-images).
+  DCOMPOSE="$HERE/src/host/apps/compose.yml"
+  sed -nE 's/^ *image: *([^@ ]+)@(sha256:[0-9a-f]{64}) *$/\1 \2/p' "$DCOMPOSE" > "$OUT/apps/images.lock"
+  [[ $(grep -cE '^ *image:' "$DCOMPOSE") == $(wc -l < "$OUT/apps/images.lock") ]] ||
+    { echo "every image in src/host/apps/compose.yml must be name:version@sha256:digest" >&2; exit 1; }
+  sed -i -E 's/^( *image: *[^@ ]+)@sha256:[0-9a-f]{64} *$/\1/' "$OUT/apps/compose.yml"
   (cd "$HERE/output" && tar -czf roam-host.tar.gz roam-host && sha256sum roam-host.tar.gz > roam-host.tar.gz.sha256)
   echo "Done: $OUT and output/roam-host.tar.gz"; exit 0
 fi
@@ -49,21 +56,27 @@ if [[ $MODE == host-image ]]; then
   PIOS_URL="https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-$PIOS_RELEASE/$PIOS_FILE"
   PI="$WORK/pi-os"; mkdir -p "$PI"
   XZ="$PI/$(basename "$PIOS_URL")"
-  [[ -f $PI/base.img && $(cat "$PI/base.img.src" 2>/dev/null) == "$PIOS_FILE" ]] || rm -f "$PI/base.img"
+  [[ -f $PI/base.img && $(cat "$PI/base.img.src" 2>/dev/null) == "$PIOS_FILE $PIOS_SHA256" ]] || rm -f "$PI/base.img"
   if [[ ! -f $PI/base.img ]]; then
-    [[ -f $XZ ]] || curl -fSL -o "$XZ" "$PIOS_URL"
-    (cd "$PI" && curl -fsSL "$PIOS_URL.sha256" | sha256sum -c -)
+    # A cached download is reused only if it matches the checksum in versions.env.
+    echo "$PIOS_SHA256  $XZ" | sha256sum -c --status - 2>/dev/null || curl -fSL -o "$XZ" "$PIOS_URL"
+    echo "$PIOS_SHA256  $XZ" | sha256sum -c - || { echo "Raspberry Pi OS does not match PIOS_SHA256 in versions.env" >&2; exit 1; }
     xz -dkc "$XZ" > "$PI/base.img"
-    echo "$PIOS_FILE" > "$PI/base.img.src"
+    echo "$PIOS_FILE $PIOS_SHA256" > "$PI/base.img.src"
   fi
   [[ -d $HERE/output/roam-host ]] || { echo "run ./build.sh host-bundle first" >&2; exit 1; }
   DK="docker --context default"; $DK info >/dev/null 2>&1 || DK=docker
-  IMAGES=$(sed -n 's/^ *image: *//p' "$HERE/src/host/apps/compose.yml")
+  LOCK="$HERE/output/roam-host/apps/images.lock"
+  [[ -s $LOCK ]] || { echo "run ./build.sh host-bundle first" >&2; exit 1; }
+  IMAGES=$(cut -d' ' -f1 "$LOCK")
   B="$PI/bundle"; rm -rf "$B"; mkdir -p "$B"
   cp -r "$HERE/output/roam-host/." "$B/"
   cp "$HERE/src/host-image/firstboot.sh" "$HERE/src/host-image/roam-firstboot.service" "$B/"
   echo "Fetching app images (arm64): $IMAGES"
-  for i in $IMAGES; do $DK pull -q --platform linux/arm64 "$i" >/dev/null; done
+  while read -r name digest; do
+    $DK pull -q --platform linux/arm64 "${name%:*}@$digest" </dev/null >/dev/null
+    $DK tag "${name%:*}@$digest" "$name"
+  done < "$LOCK"
   $DK save --platform linux/arm64 $IMAGES | zstd -q -T0 -12 > "$B/apps-images.tar.zst"
   ls -la "$B/apps-images.tar.zst"
   # cloud-init settings for the boot partition: your own src/host-image/boot/user-data if it

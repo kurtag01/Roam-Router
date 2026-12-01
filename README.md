@@ -47,7 +47,7 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 | Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (new address on every start) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. |
 | Wireless | **My Wi-Fi**, **Guest Wi-Fi** (guest is isolated) and **Smart devices Wi-Fi** (gadgets that can't reach your other devices, see [Smart-device network](#smart-device-network)): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random or Custom. **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
 | Clients | Connected devices with name, IP, MAC and signal; block and unblock. |
-| VPN | Add a WireGuard configuration from any provider: drag the `.conf` file onto the WireGuard card or the import window, choose it, paste it, or type the values into a form. Everything is checked before it is saved (an OpenVPN `.ovpn` is recognised and sent to the OpenVPN page). On/off, handshake and traffic. **UniFi Teleport** (experimental): paste an invite link from your UniFi gateway to use your home connection. **Kill switch.** OpenVPN is under Advanced. |
+| VPN | Add a WireGuard configuration from any provider: drag the `.conf` file onto the WireGuard card or the import window, choose it, paste it, or type the values into a form. Everything is checked before it is saved (an OpenVPN `.ovpn` is recognised and sent to the OpenVPN page). On/off, handshake and traffic. The status updates by itself, and a message says when the VPN connected, did not connect (with the likely reason), or lost its connection. **UniFi Teleport** (experimental): paste an invite link from your UniFi gateway to use your home connection. **Kill switch.** OpenVPN is under Advanced. |
 | Network | **Encrypted DNS** (DNS-over-HTTPS): off, Cloudflare, Quad9, Mullvad (optionally with ad blocking), AdGuard, Google or a custom server. Also: router LAN address, DHCP range and lease time, plain custom DNS, DNS rebind protection. |
 | System | **Hostname**, time zone, admin password (strong-password rules with an on/off switch, password generator), restart, links to backup, firmware and software. |
 | Dashboard sign-in | When a hotel or airport network needs a sign-in, the Internet card says so and **Sign in on this device** lets just that device through (past the VPN and kill switch) until you are signed in. See [Hotel sign-in pages](#hotel-sign-in-pages). |
@@ -359,6 +359,27 @@ Routers update only from **this project's GitHub releases**, never straight from
 - **Roam host:** updates started from the router's page through `roam-update.path`. 1.0.0 → 1.0.1 → 1.0.3 kept the router's settings and password. A release whose router can't start (1.0.2) was rolled back after 3 minutes, and the router showed "Update undone". An updater stopped on purpose right after the swap rolled back within seconds.
 - **Bugs found by these tests and fixed:** under systemd, `lxc-attach` couldn't find `/bin/sh` (systemd's PATH), so every update from the page would have failed or rolled back; and the update overwrote the running updater script, which crashed it with the router stopped. The updater now runs from a copy and has the stop-halfway rollback.
 
+## Software sources
+
+**The router** (the standalone image, and the container in the Pi image):
+
+| What | Source | How it is checked |
+|---|---|---|
+| All installed packages (LuCI, WireGuard, OpenVPN, banIP, Adblock, https-dns-proxy, ...) | Official OpenWrt feeds, `downloads.openwrt.org`, version in `versions.env` | Image Builder by OpenWrt's SHA-256 list; packages by OpenWrt's signatures |
+| `teleport-client` (UniFi Teleport, experimental; **not an OpenWrt package**) | [sinnet3000/teleport-client](https://github.com/sinnet3000/teleport-client) (unofficial, MIT), built from source with `src/teleport/roam-tun.patch` | Pinned to a commit; Go toolchain by SHA-256 |
+| Roam's pages, theme and scripts | This repository | |
+
+**The Pi image** (Roam host) adds:
+
+| What | Source | How it is checked |
+|---|---|---|
+| Operating system, kernel, Wi-Fi drivers and firmware | Raspberry Pi OS Lite (64-bit) | SHA-256 pinned in `versions.env` |
+| LXC, Docker, `iw`, `usbmuxd` and other host tools | Raspberry Pi OS package sources (Debian and Raspberry Pi); newest at build time, so two builds can differ slightly | Signatures of those sources |
+| RomM, MariaDB | Docker Hub (`rommapp/romm`, `mariadb`) | Digest pinned in `src/host/apps/compose.yml` |
+| Plex (closed source) | LinuxServer.io (`lscr.io/linuxserver/plex`) | Digest pinned in `src/host/apps/compose.yml` |
+
+**Downloaded while running:** blocklists (Adblock: HaGeZi; banIP: the lists you choose), which are data and not programs, and Roam updates from this project's GitHub releases (see Updates).
+
 ## Rebuild
 
 ```
@@ -367,7 +388,7 @@ Routers update only from **this project's GitHub releases**, never straight from
 ./build.sh release    # everything for a GitHub release -> output/release/ (see RELEASING.md)
 ```
 
-Versions (Roam, OpenWrt, Raspberry Pi OS) are set in `versions.env`; app image versions are pinned in `src/host/apps/compose.yml`.
+Versions (Roam, OpenWrt, Raspberry Pi OS and its checksum) are set in `versions.env`; app image versions and digests are pinned in `src/host/apps/compose.yml`.
 
 The OpenWrt Image Builder is downloaded to `~/openwrt-ib/` and checked against OpenWrt's sha256sums. Its Makefiles can't handle the space in this folder's name, which is why it lives there.
 
@@ -434,7 +455,7 @@ The router's **Dashboard** gets an **Apps** card showing whether Games and Plex 
 Afterwards, to put media and games on a USB drive: `sudo /opt/roam-setup/install.sh --usb /dev/sda1` (settings are kept), then reboot.
 
 Build it with `./build.sh ct-arm64 && ./build.sh host-bundle && ./build.sh host-image`. This needs Docker, and no root on the build machine:
-- **Images:** pulls the arm64 app images and `docker save`s them.
+- **Images:** pulls the arm64 app images by digest and `docker save`s them.
 - **Packages:** downloads the Pi OS packages with apt, resolved against the image's own package database, and checks that they install offline.
 - **Assembly:** grows and fills the image inside a throw-away privileged container.
 

@@ -1,19 +1,17 @@
 'use strict';
 'require view';
-'require network';
-'require rpc';
 'require uci';
 'require ui';
 'require poll';
 'require fs';
 'require roam.common as rc';
+'require roam.vpnstate as vs';
 
 /* WireGuard client: import a provider's .conf file, switch it on/off, show status.
    UniFi Teleport (experimental): connect to a home UniFi gateway with an invite link
    (/lib/netifd/proto/teleport.sh). One VPN is in use at a time; the kill switch covers
    both. Everything else (OpenVPN, WireGuard server, policy routing) is under Advanced. */
 
-const callWg = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
 const IFACE = 'wgclient', PEER = 'wgclient_peer', TP = 'teleport';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const INVITE = new RegExp('^(?:https?://teleport\\.ui\\.link/)?(' + UUID + ')/?$', 'i');
@@ -88,9 +86,7 @@ return view.extend({
 	load() {
 		return Promise.all([
 			uci.load([ 'network', 'firewall', 'roam' ]),
-			network.getNetworks(),
-			L.resolveDefault(callWg(), {}),
-			L.resolveDefault(fs.read('/tmp/run/teleport.json'), '').then((t) => { try { return JSON.parse(t) || {}; } catch (e) { return {}; } })
+			vs.status()
 		]);
 	},
 
@@ -148,7 +144,11 @@ return view.extend({
 			uci.set('network', TP, 'disabled', '1');
 			rc.note('UniFi Teleport was switched off: one VPN is used at a time.', 'info');
 		}
-		return rc.apply();
+		/* A change of the server alone would not restart the tunnel (see vpn-apply). */
+		const stamp = String(Date.now());
+		uci.set('network', IFACE, 'roam_stamp', stamp);
+		vs.begin(IFACE);
+		return fs.exec('/usr/libexec/roam/vpn-apply', [ stamp ]).catch(() => null).then(() => rc.apply());
 	},
 
 	/* The current configuration as form values (for "Enter manually" when replacing). */
@@ -319,6 +319,7 @@ return view.extend({
 		return pre.then(() => {
 			uci.set('network', name, 'disabled', on ? '0' : '1');
 			if (on && enabled(other)) uci.set('network', other, 'disabled', '1');
+			vs.begin(on ? name : null);
 			return rc.apply();
 		});
 	},
@@ -327,6 +328,7 @@ return view.extend({
 		const other = name == IFACE ? TP : IFACE;
 		const ks = killswitchOn();
 		const last = !uci.get('network', other);
+		vs.begin(null);
 		return ((ks && last) ? this.killswitch(false, true) : Promise.resolve())
 			.then(() => name == TP ? fs.exec('/usr/libexec/roam/teleport', [ 'forget' ]).catch(() => null) : null)
 			.then(() => { uci.unload([ 'network', 'firewall', 'roam' ]); return uci.load([ 'network', 'firewall', 'roam' ]); })
@@ -384,12 +386,19 @@ return view.extend({
 				uci.set('network', IFACE, 'disabled', '1');
 				rc.note('WireGuard was switched off: one VPN is used at a time.', 'info');
 			}
+			vs.begin(TP);
 			return rc.apply();
 		});
 	},
 
-	teleportCard(data) {
-		const nets = data[1], st = data[3] || {};
+	/* What a connection attempt is doing, shown on its card. */
+	progressLine(name, status) {
+		const p = vs.progress(name, status);
+		return p ? E('p', { 'class': 'roam-vpn-msg' + (p.failed ? ' failed' : ' spinning'), 'role': 'status' }, [ p.text ]) : '';
+	},
+
+	teleportCard(status) {
+		const st = (status && status.teleport) || {}, now = status ? status.now : Math.floor(Date.now() / 1000);
 		const sec = uci.get('network', TP);
 		const tag = E('span', { 'class': 'roam-pill', 'style': 'margin-left:6px' }, [ 'Experimental' ]);
 
@@ -399,17 +408,17 @@ return view.extend({
 				actions: [ E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, 'teleportModal') }, [ 'Add invite link' ]) ] });
 
 		const on = sec.disabled != '1';
-		const iface = nets.filter((n) => n.getName() == TP)[0];
-		const up = iface && iface.isUp();
-		const pairing = !!sec.invite;
-		const fresh_ = st.updated && (Date.now() / 1000 - st.updated) < 600;
+		const up = !!st.up;
+		const pairing = !!st.pairing;
+		const fresh_ = st.updated && (now - st.updated) < 600;
 		let state = !on ? 'off' : (st.state || 'connecting');
 		if (on && state == 'connected' && !up) state = 'connecting';
-		const label = { off: 'Off', connected: 'Protected', connecting: pairing ? 'Pairing' : 'Connecting', handshake: 'Connecting',
+		const failed = (vs.progress(TP, status) || {}).failed && state != 'error' && state != 'refused';
+		const label = failed ? 'Not connected' : { off: 'Off', connected: 'Protected', connecting: pairing ? 'Pairing' : 'Connecting', handshake: 'Connecting',
 			unhealthy: 'Reconnecting', error: 'Problem', refused: 'New invite needed', stopped: 'Connecting' }[state] || 'Connecting';
-		const cls = state == 'connected' ? 'ok' : (state == 'off' ? '' : (state == 'error' || state == 'refused' ? 'bad' : 'warn'));
+		const cls = state == 'connected' ? 'ok' : (state == 'off' ? '' : (failed || state == 'error' || state == 'refused' ? 'bad' : 'warn'));
 		const needInvite = on && (state == 'refused' || (state == 'error' && /\b4\d\d\b/.test(st.error || '')));
-		const since = st.connected ? Math.floor(Date.now() / 1000) - st.connected : null;
+		const since = st.connected ? Math.max(0, now - st.connected) : null;
 		let hint = '';
 		if (on && state == 'refused')
 			hint = 'Your UniFi gateway no longer accepts this router (it may have been removed under Teleport in UniFi). Create a new invitation in UniFi Network and add it here.';
@@ -427,7 +436,7 @@ return view.extend({
 					[ 'Connected for', on && state == 'connected' && since != null ? rc.duration(since) : null ],
 					[ 'Status', on && state != 'connected' && fresh_ ? ({ handshake: 'reaching your gateway', connecting: pairing ? 'redeeming the invite link' : 'contacting the UniFi cloud', unhealthy: 'connection lost, finding a new path', refused: 'the UniFi gateway no longer accepts this router', error: /\b4\d\d\b/.test(st.error || '') ? (pairing ? 'the UniFi cloud refused the invite link' : 'the UniFi cloud refused the connection') : (st.error || 'unknown error') }[state] || state) : null ]
 				]),
-				hint ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin-top:10px' }, [ hint ]) : ''
+				hint ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin-top:10px' }, [ hint ]) : this.progressLine(TP, status)
 			],
 			actions: [
 				needInvite ? E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, 'teleportModal') }, [ 'Add new invite link' ]) : '',
@@ -439,7 +448,7 @@ return view.extend({
 			] });
 	},
 
-	killswitchCard(data) {
+	killswitchCard() {
 		if (!uci.get('network', IFACE) && !uci.get('network', TP)) return null;
 		const ks = killswitchOn();
 		return rc.card({ icon: 'lock', title: 'Kill switch', pill: ks ? 'On' : 'Off', pillClass: ks ? 'ok' : '', body: [
@@ -452,10 +461,8 @@ return view.extend({
 		] });
 	},
 
-	statusCard(data) {
-		const nets = data[1], wg = data[2];
+	statusCard(status) {
 		const sec = uci.get('network', IFACE);
-		const iface = nets.filter((n) => n.getName() == IFACE)[0];
 
 		if (!sec)
 			return rc.card({ icon: 'shield', title: 'WireGuard', off: true, pill: 'Not set up',
@@ -464,22 +471,23 @@ return view.extend({
 				actions: [ E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, 'importModal') }, [ 'Import configuration' ]) ] });
 
 		const enabled = sec.disabled != '1';
-		const inst = wg[IFACE] || {};
-		const peer = Object.values(inst.peers || {})[0] || {};
-		const hs = +peer.latest_handshake || 0;
-		const age = hs ? Math.floor(Date.now() / 1000) - hs : null;
-		const live = enabled && iface && iface.isUp() && age != null && age < 180;
+		const st = (status && status.wgclient) || {};
+		const age = st.handshake ? Math.max(0, status.now - st.handshake) : null;
+		const live = enabled && vs.live(IFACE, status);
+		const progress = this.progressLine(IFACE, status);
+		const failed = (vs.progress(IFACE, status) || {}).failed;
 
 		return rc.card({ icon: 'shield', title: 'WireGuard', off: !live,
-			pill: !enabled ? 'Off' : (live ? 'Protected' : 'Connecting'), pillClass: !enabled ? '' : (live ? 'ok' : 'warn'),
+			pill: !enabled ? 'Off' : (live ? 'Protected' : (failed ? 'Not connected' : 'Connecting')), pillClass: !enabled ? '' : (live ? 'ok' : (failed ? 'bad' : 'warn')),
 			body: [ rc.kv([
 				[ 'Server', (uci.get('network', PEER, 'endpoint_host') || '') + ':' + (uci.get('network', PEER, 'endpoint_port') || '') ],
 				[ 'Tunnel address', L.toArray(sec.addresses).join(', ') ],
 				[ 'Last handshake', age != null ? (age < 60 ? age + ' s ago' : rc.duration(age) + ' ago') : (enabled ? 'none yet' : null) ],
-				[ 'Received', enabled ? rc.bytes(peer.transfer_rx) : null ],
-				[ 'Sent', enabled ? rc.bytes(peer.transfer_tx) : null ]
+				[ 'Received', enabled ? rc.bytes(st.rx) : null ],
+				[ 'Sent', enabled ? rc.bytes(st.tx) : null ]
 			]),
-			(enabled && !live) ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin-top:10px' }, [ 'While the tunnel is connecting, traffic is routed into the tunnel and will not get through. If this lasts more than a minute, check the configuration or turn the VPN off.' ]) : ''
+			progress,
+			(enabled && !live && !progress) ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin-top:10px' }, [ 'While the tunnel is connecting, traffic is routed into the tunnel and will not get through. If this lasts more than a minute, check the configuration or turn the VPN off.' ]) : ''
 			],
 			actions: [
 				E('button', { 'class': 'btn ' + (enabled ? 'cbi-button' : 'cbi-button-action'), 'click': ui.createHandlerFn(this, () => this.toggle(IFACE, !enabled)) },
@@ -492,19 +500,30 @@ return view.extend({
 			] });
 	},
 
+	/* Show a card's new state. Its buttons stay in place unless they changed, so that a
+	   click is not lost when the card updates under it. */
+	show(holder, card) {
+		const old = holder.firstElementChild;
+		const acts = (c) => { const x = c && c.querySelector('.roam-actions'); return x ? x.textContent : ''; };
+		if (!card) { holder.replaceChildren(); return; }
+		if (!old || acts(old) != acts(card)) { holder.replaceChildren(card); return; }
+		[ '.roam-card-head', '.roam-card-body' ].forEach((q) => old.querySelector(q).replaceWith(card.querySelector(q)));
+	},
+
 	render(data) {
-		const holder = E('div', { 'class': 'roam-drop-card' }, [ this.statusCard(data) ]);
-		const tpHolder = E('div', {}, [ this.teleportCard(data) ]);
-		const ksHolder = E('div', {}, [ this.killswitchCard(data) || '' ]);
+		let status = data[1];
+		const holder = E('div', { 'class': 'roam-drop-card' }, [ this.statusCard(status) ]);
+		const tpHolder = E('div', {}, [ this.teleportCard(status) ]);
+		const ksHolder = E('div', {}, [ this.killswitchCard() || '' ]);
 		this.dropTarget(holder);
-		poll.add(() => {
-			network.flushCache();
-			return this.load().then((d) => {
-				holder.replaceChildren(this.statusCard(d));
-				tpHolder.replaceChildren(this.teleportCard(d));
-				ksHolder.replaceChildren(this.killswitchCard(d) || '');
-			});
-		}, 10);
+		poll.add(() => vs.status().then((s) => {
+			if (!s) return;   /* no answer (Wi-Fi changing, router busy): keep what is shown */
+			status = s;
+			vs.track(status);
+			this.show(holder, this.statusCard(status));
+			this.show(tpHolder, this.teleportCard(status));
+			this.show(ksHolder, this.killswitchCard());
+		}), 2);
 
 		return E('div', {}, [
 			E('p', { 'class': 'roam-intro' }, [ 'Protect your traffic on untrusted networks. When the VPN is on, every device on your Wi-Fi uses it automatically.' ]),

@@ -79,7 +79,7 @@ echo "== Host files"
 cp -r "$HERE/files/." /
 sed -i "s/@ETH@/$ETH/g" /etc/NetworkManager/conf.d/90-roam.conf
 chmod 755 /usr/local/lib/roam/lxc-start-host /usr/local/lib/roam/lxc-stop-host /usr/local/lib/roam/host-link /usr/local/lib/roam/roam-hotplug \
-	/usr/local/lib/roam/clock-jump /usr/local/lib/roam/roam-update
+	/usr/local/lib/roam/clock-jump /usr/local/lib/roam/roam-update /usr/local/lib/roam/apps-images
 # Settings the updater (roam-update) reuses; other lines (e.g. ROAM_UPDATE_BASE) are kept.
 mkdir -p /etc/roam
 { grep -vE '^(ETH|APPS)=' /etc/roam/host.conf 2>/dev/null || true; echo "ETH=$ETH"; echo "APPS=$APPS"; } > /etc/roam/host.conf.new
@@ -158,7 +158,8 @@ EOT
 		zstd -dc "$IMAGES" | docker load
 	else
 		echo "  downloading app images (this can take a while)..."
-		(cd $A && compose pull -q)
+		/usr/local/lib/roam/apps-images pull "$HERE/apps/images.lock"
+		/usr/local/lib/roam/apps-images tag "$HERE/apps/images.lock"
 	fi
 	cat > /etc/systemd/system/roam-apps.service <<EOT
 [Unit]

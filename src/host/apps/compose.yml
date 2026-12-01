@@ -5,7 +5,7 @@ name: roam-apps
 
 services:
   romm-db:
-    image: mariadb:11.8.9
+    image: mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
     restart: unless-stopped
     environment:
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
@@ -21,7 +21,7 @@ services:
       retries: 20
 
   romm:
-    image: rommapp/romm:5.4.1
+    image: rommapp/romm:5.4.1@sha256:8677fb7b81b1d3db20b849e989a1dadc2a11159e51eb34a2acdcb01102274edf
     restart: unless-stopped
     depends_on:
       romm-db:
@@ -43,7 +43,7 @@ services:
       - "${HOST_IP}:80:8080"
 
   plex:
-    image: lscr.io/linuxserver/plex:1.43.5.11079-b3b13e506-ls334
+    image: lscr.io/linuxserver/plex:1.43.5.11079-b3b13e506-ls334@sha256:31e4c2de666cd130bc389133b6c63af08912559d992370e52822f8f229185aef
     restart: unless-stopped
     # Host networking is what Plex expects; the host is only on the router's LAN.
     network_mode: host

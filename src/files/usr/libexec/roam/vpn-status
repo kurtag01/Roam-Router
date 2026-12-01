@@ -1,0 +1,56 @@
+#!/usr/bin/ucode
+// VPN state for the web pages, as JSON (no keys). One quick call without name lookups:
+// LuCI's own WireGuard status resolves the server's name, which stalls the router's status
+// service for seconds while a connecting tunnel swallows DNS.
+//   now      router clock (the browser's may differ)
+//   uplink   is there an Internet connection below the VPN?
+//   portal   hotel sign-in state (see portal)
+//   wgclient, teleport: null if not set up, else on / up / pending / uptime + details
+'use strict';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+import { popen, readfile } from 'fs';
+
+const uci = cursor(), ubus = connect();
+uci.load('network');
+const ifaces = ubus?.call('network.interface', 'dump')?.interface ?? [];
+
+function read_json(path) {
+	try { return json(readfile(path)) ?? {}; } catch (e) { return {}; }
+}
+
+function base(name) {
+	const s = uci.get_all('network', name);
+	if (!s) return null;
+	const i = filter(ifaces, (x) => x.interface == name)[0] ?? {};
+	return { on: s.disabled != '1', up: !!i.up, pending: !!i.pending, uptime: i.uptime ?? 0,
+		errors: map(i.errors ?? [], (e) => e.code) };
+}
+
+const out = { now: time(), uplink: false, portal: read_json('/var/run/roam-portal.json').state ?? '' };
+for (let i in ifaces)
+	if (i.up && !(i.interface in [ 'wgclient', 'teleport' ]))
+		for (let r in (i.route ?? []))
+			if (r.target == '0.0.0.0' && r.mask == 0) out.uplink = true;
+
+out.wgclient = base('wgclient');
+if (out.wgclient) {
+	const p = popen('wg show wgclient dump 2>/dev/null', 'r');
+	const lines = p ? split(trim(p.read('all') ?? ''), '\n') : [];
+	if (p) p.close();
+	if (length(lines) > 1) {
+		const f = split(lines[1], '\t');   // key, psk, endpoint, allowed, handshake, rx, tx, keepalive
+		out.wgclient.handshake = +f[4];
+		out.wgclient.rx = +f[5];
+		out.wgclient.tx = +f[6];
+		out.wgclient.keepalive = (f[7] == 'off') ? 0 : +f[7];
+	}
+}
+
+out.teleport = base('teleport');
+if (out.teleport) {
+	const t = read_json('/var/run/teleport.json');
+	for (let k in [ 'state', 'console', 'client_ip', 'error', 'updated', 'connected' ]) out.teleport[k] = t[k];
+	out.teleport.pairing = !!uci.get('network', 'teleport', 'invite');
+}
+print(out, '\n');

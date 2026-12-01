@@ -348,6 +348,9 @@ body.roam-blank { background: radial-gradient(1200px 600px at 20% -10%, #134e4a 
 .roam-drop svg { color: var(--roam-accent); margin-bottom: 4px; }
 .roam-drop:hover, .roam-drop:focus-visible, .roam-drop.over { border-color: var(--roam-accent); background: var(--roam-accent-soft); outline: none; }
 .roam-drop-sub { color: var(--roam-muted); font-size: 12.5px; }
+.roam-vpn-msg { margin: 12px 0 0; padding: 9px 12px; border-radius: 9px; background: var(--roam-surface-2); font-size: 13px; }
+.roam-vpn-msg.spinning { padding-left: 34px; }
+.roam-vpn-msg.failed { background: var(--roam-warn-bg); color: var(--roam-warn-fg); }
 .roam-drop-err { margin-top: 12px; padding: 9px 12px; border-radius: 9px; background: var(--roam-warn-bg); color: var(--roam-warn-fg); font-size: 13px; }
 .roam-drop-card { border-radius: 14px; transition: box-shadow .15s; }
 .roam-drop-card.roam-drop-over { box-shadow: 0 0 0 3px var(--roam-accent); }

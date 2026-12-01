@@ -102,8 +102,7 @@ return view.extend({
 		const hints = data[2];
 
 		poll.add(() => {
-			network.flushCache();
-			return this.load().then((d) => holder.replaceChildren(this.table(d)));
+			return Promise.resolve(network.flushCache()).then(() => this.load()).then((d) => holder.replaceChildren(this.table(d)));
 		}, 10);
 
 		return E('div', {}, [

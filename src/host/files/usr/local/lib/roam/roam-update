@@ -69,7 +69,6 @@ host_files() {   # copy the current bundle's host files into place (as install.s
 	chmod 755 /usr/local/lib/roam/*; chmod 644 /usr/local/lib/roam/lxc.conf.in /usr/local/lib/roam/release.pub 2>/dev/null
 	systemctl daemon-reload
 }
-compose() { if docker compose version >/dev/null 2>&1; then docker compose "$@"; else docker-compose "$@"; fi; }
 
 [[ -n ${ROAM_VERSION:-} ]] || fail "This Pi has no Roam version information (installed before updates existed). Re-flash it with the newest image."
 [[ -n ${ROAM_REPO:-}$BASE ]] || fail "No update source is set on this Pi."
@@ -99,12 +98,15 @@ tar -xzf "$W/$FILE" -C "$NEW" --strip-components=1 || fail "The download could n
 case "$(uname -m)" in aarch64) ARCH=arm64 ;; *) ARCH=x86 ;; esac
 [[ -f $NEW/roam-openwrt-$ARCH-rootfs.tar.gz && -f $NEW/install.sh ]] || fail "The release has no router for this Pi ($ARCH). Nothing was changed."
 
-# New app versions are downloaded now, while the Internet is still up.
-APPS_CHANGED=0
-if (( APPS )) && [[ -f /opt/roam-apps/compose.yml ]] && ! cmp -s "$NEW/apps/compose.yml" /opt/roam-apps/compose.yml; then
+# New app versions are downloaded now, while the Internet is still up (by digest, see
+# apps-images). The names compose.yml uses move to them only after the router is fine.
+APPS_CHANGED=0 LOCK=/opt/roam-setup/apps/images.lock
+if (( APPS )) && [[ -f /opt/roam-apps/compose.yml ]] &&
+	{ ! cmp -s "$NEW/apps/compose.yml" /opt/roam-apps/compose.yml || { [[ -f $LOCK && -f $NEW/apps/images.lock ]] && ! cmp -s "$NEW/apps/images.lock" "$LOCK"; }; }; then
 	APPS_CHANGED=1
 	status downloading "Downloading new app versions" "$LATEST"
-	compose --project-directory /opt/roam-apps -f "$NEW/apps/compose.yml" pull -q >>"$LOG" 2>&1 ||
+	[[ -s $NEW/apps/images.lock ]] || fail "The release does not list its app versions. Nothing was changed."
+	/usr/local/lib/roam/apps-images pull "$NEW/apps/images.lock" >>"$LOG" 2>&1 ||
 		fail "Could not download the new app versions. Nothing was changed."
 fi
 
@@ -165,7 +167,11 @@ DONE=1
 cp /opt/roam-setup/release "$REL"; [[ -f /opt/roam-setup/release.pub ]] && cp /opt/roam-setup/release.pub "$PUB"
 if (( APPS_CHANGED )); then
 	status restarting "Router updated; restarting Games and Plex with their new versions" "$LATEST"
-	cp /opt/roam-setup/apps/compose.yml /opt/roam-apps/compose.yml
+	if /usr/local/lib/roam/apps-images tag "$LOCK" >>"$LOG" 2>&1; then
+		cp /opt/roam-setup/apps/compose.yml /opt/roam-apps/compose.yml
+	else
+		log "WARNING: could not switch to the new app versions; keeping the old ones"
+	fi
 	systemctl restart roam-apps.service || log "WARNING: apps did not restart (journalctl -u roam-apps)"
 fi
 systemctl restart roam-update.path 2>/dev/null

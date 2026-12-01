@@ -159,6 +159,6 @@ return baseclass.extend({
 	},
 
 	note(msg, type) {
-		ui.addNotification(null, E('p', {}, [ msg ]), type || 'info');
+		return ui.addNotification(null, E('p', {}, [ msg ]), type || 'info');
 	}
 });

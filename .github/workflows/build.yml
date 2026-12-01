@@ -99,7 +99,7 @@ jobs:
             echo "| \`roam-${ROAM_VERSION}-rpi4-factory.img.gz\` | Pi 4 as a router only: flash to an SD card |"
             echo "| \`roam-${ROAM_VERSION}-rpi4-sysupgrade.img.gz\`, \`roam-host-${ROAM_VERSION}.tar.gz\` | Used by the routers' Updates page |"
             echo
-            echo "App versions: $(sed -n 's/^ *image: *//p' src/host/apps/compose.yml | tr '\n' ' ')"
+            echo "App versions: $(sed -nE 's/^ *image: *([^@ ]+).*/\1/p' src/host/apps/compose.yml | tr '\n' ' ')"
             echo
             echo "Check downloads with \`sha256sum -c SHA256SUMS\`; \`SHA256SUMS.sig\` is verified by the routers."
           } > notes.md

@@ -8,11 +8,11 @@
 'require ui';
 'require roam.common as rc';
 'require roam.apps as apps';
+'require roam.vpnstate as vs';
 
 const callSystemInfo = rpc.declare({ object: 'system', method: 'info' });
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callLeases = rpc.declare({ object: 'luci-rpc', method: 'getDHCPLeases', expect: { '': {} } });
-const callWg = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
 const PORTAL = '/usr/libexec/roam/portal';
 const SIGNIN_PAGE = 'http://neverssl.com';
 
@@ -30,8 +30,7 @@ return view.extend({
 			L.resolveDefault(callBoard(), {}),
 			L.resolveDefault(callLeases(), {}),
 			uci.load([ 'wireless', 'system', 'network', 'roam' ]),
-			L.resolveDefault(callWg(), {}),
-			L.resolveDefault(fs.read('/tmp/run/teleport.json'), '').then((t) => { try { return JSON.parse(t) || {}; } catch (e) { return {}; } })
+			vs.status()
 		]).then((r) => {
 			const wifis = r[1];
 			return Promise.all([
@@ -45,7 +44,7 @@ return view.extend({
 	},
 
 	renderCards(data) {
-		const nets = data[0], wifis = data[1], wans = data[2], info = data[3], board = data[4], leases = data[5], wgi = data[7] || {}, tps = data[8] || {}, assoc = data[9], portal = data[10] || {};
+		const nets = data[0], wifis = data[1], wans = data[2], info = data[3], board = data[4], leases = data[5], vpn = data[7], assoc = data[8], portal = data[9] || {};
 		const byName = {};
 		nets.forEach((n) => byName[n.getName()] = n);
 
@@ -105,9 +104,7 @@ return view.extend({
 		/* ---- VPN ---- */
 		const wg = byName.wgclient;
 		const wgOn = wg && uci.get('network', 'wgclient', 'disabled') != '1';
-		const peer = Object.values((wgi.wgclient || {}).peers || {})[0] || {};
-		const hs = +peer.latest_handshake || 0;
-		let wgLive = wgOn && wg.isUp() && hs && (Date.now() / 1000 - hs) < 180;
+		let wgLive = wgOn && vs.live('wgclient', vpn);
 		let vpnText = !wg ? 'Import a WireGuard configuration from your VPN provider to route all traffic through it.'
 			: (wgLive ? 'All traffic leaves through the WireGuard tunnel.' : (wgOn ? 'Waiting for the VPN server to answer.' : 'The WireGuard tunnel is off.'));
 		let vpnOn = wgOn, vpnSet = !!wg;
@@ -115,7 +112,8 @@ return view.extend({
 		const tp = byName.teleport;
 		if (tp && uci.get('network', 'teleport', 'disabled') != '1') {
 			vpnOn = vpnSet = true;
-			wgLive = tp.isUp() && tps.state == 'connected';
+			const tps = (vpn && vpn.teleport) || {};
+			wgLive = vs.live('teleport', vpn);
 			vpnText = wgLive ? 'All traffic goes through your home UniFi gateway' + (tps.console ? ' (' + tps.console + ')' : '') + ' with UniFi Teleport.'
 				: 'UniFi Teleport is connecting to your home gateway.';
 		} else if (tp && !wgOn) vpnSet = true;
@@ -173,8 +171,10 @@ return view.extend({
 		}
 
 		poll.add(() => {
-			network.flushCache();
-			return this.load().then((d) => { last = d; holder.replaceChildren(this.renderCards(d)); });
+			/* Wait for the new data: without it, every update would show the previous one. */
+			return Promise.resolve(network.flushCache()).then(() => this.load()).then((d) => {
+				last = d; vs.track(d[7]); holder.replaceChildren(this.renderCards(d));
+			});
 		}, 5);
 
 		return E('div', {}, [

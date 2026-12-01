@@ -5,8 +5,8 @@ pieces:
 
 | What | Where |
 |---|---|
-| Versions (Roam, OpenWrt, Raspberry Pi OS) | `versions.env` |
-| App image versions (RomM, MariaDB, Plex) | `src/host/apps/compose.yml` (pinned) |
+| Versions (Roam, OpenWrt, Raspberry Pi OS and its checksum) | `versions.env` |
+| App image versions (RomM, MariaDB, Plex) | `src/host/apps/compose.yml` (pinned by version and digest) |
 | Builds, signs and drafts releases | `.github/workflows/build.yml` |
 | Weekly check for OpenWrt service releases | `.github/workflows/watch-openwrt.yml` |
 | App and GitHub Actions update proposals | `.github/dependabot.yml` |
@@ -48,6 +48,16 @@ pieces:
 
 To pull a bad release: delete it or mark the previous release as "latest". Routers
 never install a version older than they run, so fix forward with a new version.
+
+## Changing pinned versions
+
+- **App image:** set both the version and the digest, `name:version@sha256:...`. Get the
+  digest (the one for all platforms) with
+  `docker buildx imagetools inspect name:version`. Check that a Dependabot pull request
+  changed both. The build stops if an image has no digest.
+- **Raspberry Pi OS:** set `PIOS_RELEASE`, `PIOS_FILE` and `PIOS_SHA256`, and check the
+  image's `.sig` file with `gpg --verify` before pinning the checksum. The build stops if
+  the download does not match.
 
 ## Version numbers
 
