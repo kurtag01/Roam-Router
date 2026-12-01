@@ -59,6 +59,74 @@ drop_placeholders() {
 	uci commit wireless
 }
 
+# can_ap <radio>: its adapter is present and can broadcast (some drivers can only connect).
+can_ap() {
+	local p
+	p=$(phy_of "$1") || return 1
+	[ "$(aplimit "$p")" -gt 0 ]
+}
+
+# mode_fits <best mode family of the adapter> <htmode>
+mode_fits() {
+	local kind
+	case "$2" in EHT*|HE*) kind=HE ;; VHT*) kind=VHT ;; HT*) kind=HT ;; *) kind=NOHT ;; esac
+	case "$1:$kind" in HE:*|VHT:VHT|VHT:HT|VHT:NOHT|HT:HT|HT:NOHT|NOHT:NOHT) return 0 ;; esac
+	return 1
+}
+
+# fit <radio>: a different adapter in the same USB port inherits the old one's section.
+# Change the band, width and channel if this adapter cannot do them, and put the old ones
+# back when an adapter that can do them returns (kept in roam.fit_<radio>).
+fit() {
+	local r=$1 p caps band mode want
+	p=$(phy_of "$r") || return 0
+	[ "$(aplimit "$p")" -gt 0 ] || return 0   # it will not broadcast: nothing to fit
+	# One line per band the adapter has: "<band> <best mode family>"
+	caps=$(iw phy "$p" info 2>/dev/null | awk '
+		function out() { if (band != "") print band, (he ? "HE" : vht ? "VHT" : ht ? "HT" : "NOHT") }
+		/^\tBand [0-9]+:/ { out(); band = ""; he = vht = ht = 0 }
+		/^\t\t\tHT20/ { ht = 1 }
+		/VHT Capabilities/ { vht = 1 }
+		/HE Iftypes:.*AP/ { he = 1 }
+		/^\t\t\t\* [0-9.]+ MHz/ && !/disabled/ && band == "" { f = $2 + 0; band = f < 2500 ? "2g" : (f < 5925 ? "5g" : "6g") }
+		END { out() }')
+	[ -n "$caps" ] || return 0
+	# Settings put aside earlier: back to them, unless the current ones were changed since.
+	if [ "$(uci -q get roam.fit_$r.now)" = "$(uci -q get wireless.$r.band)/$(uci -q get wireless.$r.htmode)" ]; then
+		band=$(uci -q get roam.fit_$r.band); mode=$(uci -q get roam.fit_$r.htmode)
+		if mode_fits "$(echo "$caps" | sed -n "s/^$band //p" | head -1)" "$mode"; then
+			uci set wireless.$r.band="$band"; uci set wireless.$r.htmode="$mode"
+			uci set wireless.$r.channel="$(uci -q get roam.fit_$r.channel)"
+			uci commit wireless; uci delete roam.fit_$r; uci commit roam
+			logger -t roam "$r: earlier settings restored ($band, $mode)"
+			return 0
+		fi
+	fi
+	band=$(uci -q get wireless.$r.band)
+	want=$(echo "$caps" | sed -n "s/^$band //p" | head -1)
+	mode=$(uci -q get wireless.$r.htmode)
+	mode_fits "$want" "$mode" && return 0
+	uci -q get roam.fit_$r >/dev/null || {   # (the first adapter's settings, not a stand-in's)
+		uci set roam.fit_$r=fit
+		uci set roam.fit_$r.band="$band"; uci set roam.fit_$r.htmode="$mode"
+		uci set roam.fit_$r.channel="$(uci -q get wireless.$r.channel)"
+	}
+	if [ -z "$want" ]; then   # not this band: 5 GHz if it has it, else 2.4 GHz
+		band=5g; want=$(echo "$caps" | sed -n 's/^5g //p' | head -1)
+		[ -n "$want" ] || { band=2g; want=$(echo "$caps" | sed -n 's/^2g //p' | head -1); }
+		[ -n "$want" ] || return 0
+		uci set wireless.$r.band="$band"
+		[ $band = 5g ] && uci set wireless.$r.channel='36' || uci set wireless.$r.channel='6'
+	fi
+	case "$band:$want" in
+		5g:HE) mode=HE80 ;; 5g:VHT) mode=VHT80 ;; *:HE) mode=HE20 ;; *:VHT|*:HT) mode=HT20 ;; *) mode=NOHT ;;
+	esac
+	uci set wireless.$r.htmode="$mode"
+	uci commit wireless
+	uci set roam.fit_$r.now="$band/$mode"; uci commit roam
+	logger -t roam "$r: settings changed to fit this Wi-Fi adapter ($band, $mode)"
+}
+
 adopt() {   # adopt <radio>: the access point moves to this radio (its own adapter is gone)
 	local new=$1 old r
 	old=$(uci -q get wireless.ap.device)
@@ -73,6 +141,7 @@ adopt() {   # adopt <radio>: the access point moves to this radio (its own adapt
 		2g) uci set wireless.$new.channel='6' ;;
 	esac
 	uci commit wireless
+	fit "$new"
 	uci set roam.main.ap_radio="$new"; uci commit roam
 	logger -t roam "access point moved from $old to the new adapter ($new)"
 }
@@ -91,6 +160,18 @@ one_network() {   # one_network <phy of the access point>
 	uci commit wireless
 }
 
+# spare [preferred]: a USB radio that can broadcast and is not the one used for the uplink.
+spare() {
+	local r sta
+	sta=$(uci -q get wireless.wwan.device)
+	for r in $1 $(radio_names); do
+		[ "$r" != "$sta" ] || continue
+		case "$(uci -q get wireless.$r.path)" in *usb*) ;; *) continue ;; esac
+		can_ap "$r" && { echo "$r"; return 0; }
+	done
+	return 1
+}
+
 added() {
 	local phy=$1 ap new="" r
 	sleep 2
@@ -101,14 +182,16 @@ added() {
 	# First boot: the one-time setup (wifi-setup) assigns the radios.
 	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || exit 0
 
-	# The access point's adapter is gone and an adapter appeared in another USB port: the
-	# access point moves to it. (Same port: the existing radio section already fits.)
+	for r in $(radio_names); do
+		[ "$(phy_of $r)" = "$phy" ] && new=$r
+	done
+	[ -n "$new" ] && fit "$new"
+	[ "$(aplimit "$phy")" -gt 0 ] || logger -t roam "this Wi-Fi adapter ($phy) cannot broadcast a network, only connect to one"
+	# The access point's adapter is gone (or cannot broadcast) and another one can: the
+	# access point moves to it.
 	ap=$(uci -q get wireless.ap.device)
-	if [ -n "$ap" ] && ! phy_of "$ap" >/dev/null; then
-		for r in $(radio_names); do
-			[ "$(phy_of $r)" = "$phy" ] && new=$r
-		done
-		[ -n "$new" ] && [ "$new" != "$(uci -q get wireless.wwan.device)" ] && adopt "$new"
+	if [ -n "$ap" ] && ! can_ap "$ap"; then
+		new=$(spare "$new") && adopt "$new"
 	fi
 	ap=$(uci -q get wireless.ap.device)
 	[ "$(phy_of "$ap")" = "$phy" ] && one_network "$phy"
@@ -121,14 +204,20 @@ added() {
 }
 
 boot() {
-	local ap sta r new="" last=-1 stable=0 n=0 c
+	local ap new last=-1 stable=0 n=0 c
 	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || return 0
-	ap=$(uci -q get wireless.ap.device); sta=$(uci -q get wireless.wwan.device)
+	ap=$(uci -q get wireless.ap.device)
 	[ -n "$ap" ] || return 0
 	# USB adapters finish probing a few seconds after the start: the adapter may just be late.
 	while [ $n -lt 40 ]; do
 		# (Asked again each time: "added" may have moved it meanwhile.)
-		phy_of "$(uci -q get wireless.ap.device)" >/dev/null && return 0
+		ap=$(uci -q get wireless.ap.device)
+		if can_ap "$ap"; then   # the usual case; another adapter in the same port is made to fit
+			c=$(uci -q get wireless.$ap.band)/$(uci -q get wireless.$ap.htmode)
+			fit "$ap"
+			[ "$c" = "$(uci -q get wireless.$ap.band)/$(uci -q get wireless.$ap.htmode)" ] || /sbin/wifi up "$ap"
+			return 0
+		fi
 		c=$(ls /sys/class/ieee80211 2>/dev/null | wc -l)
 		if [ "$c" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
 		last=$c
@@ -137,12 +226,7 @@ boot() {
 	done
 	/sbin/wifi config
 	drop_placeholders
-	for r in $(radio_names); do
-		[ "$r" != "$sta" ] || continue
-		case "$(uci -q get wireless.$r.path)" in *usb*) ;; *) continue ;; esac
-		[ -z "$new" ] && phy_of "$r" >/dev/null && new=$r
-	done
-	[ -n "$new" ] || { logger -t roam "the access point's Wi-Fi adapter is missing"; return 0; }
+	new=$(spare) || { logger -t roam "the access point's Wi-Fi adapter is missing or cannot broadcast"; return 0; }
 	adopt "$new"
 	one_network "$(phy_of "$new")"
 	/sbin/wifi up "$new"

@@ -3,6 +3,39 @@
 # started: Wi-Fi radios and USB tethering adapters are moved into the router.
 #   roam-hotplug phy <phyname>
 #   roam-hotplug net <ifindex> <driver>
+#   roam-hotplug watch   (started with the router) for 5 minutes, hand over radios that are
+#                        still on the host: they return late if the old router's network
+#                        lingers, and that raises no device event. Also sets up the host's
+#                        link to the router again: a router that restarts itself (no new
+#                        start of roam-router.service) brings a new, unconfigured one.
+into_router() {   # into_router <phy>: move it and let the router set it up
+	iw phy "$1" set netns "$pid" 2>/dev/null || return 1
+	logger -t roam "moved new Wi-Fi $1 into the router"
+	# The router gets no hotplug event inside the container: tell it, so it sets the
+	# adapter up (a swapped adapter would otherwise stay silent until a reboot). Not before
+	# it has started.
+	i=0
+	while [ $i -lt 60 ] && ! router ubus call system board >/dev/null 2>&1; do sleep 1; i=$((i + 1)); done
+	router /usr/libexec/roam/radios added "$1"
+}
+router() { lxc-attach -n roam --set-var PATH=/usr/sbin:/usr/bin:/sbin:/bin -- "$@"; }
+
+if [ "$1" = watch ]; then
+	sleep 5   # the start hook runs before the router is up
+	n=0
+	while [ $n -lt 100 ]; do
+		pid=$(lxc-info -n roam -pH 2>/dev/null)
+		if [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null; then
+			for p in /sys/class/ieee80211/*; do
+				[ -e "$p" ] && into_router "$(basename "$p")"
+			done
+			ip link show rhost >/dev/null 2>&1 && ! ip -4 addr show dev rhost | grep -q 'inet ' && /usr/local/lib/roam/host-link up
+		fi
+		sleep 3; n=$((n + 1))
+	done
+	exit 0
+fi
+
 pid=$(lxc-info -n roam -pH 2>/dev/null)
 [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null || exit 0
 
@@ -10,11 +43,7 @@ case "$1" in
 phy)
 	command -v nmcli >/dev/null && nmcli radio wifi on 2>/dev/null
 	rfkill unblock all 2>/dev/null
-	iw phy "$2" set netns "$pid" || exit 0
-	logger -t roam "moved new Wi-Fi $2 into the router"
-	# The router gets no hotplug event inside the container: tell it, so it sets the
-	# adapter up (a swapped adapter would otherwise stay silent until a reboot).
-	lxc-attach -n roam --set-var PATH=/usr/sbin:/usr/bin:/sbin:/bin -- /usr/libexec/roam/radios added "$2"
+	into_router "$2"
 	;;
 net)
 	ifname=$(ip -o link | awk -F': ' -v i="$2" '$1 == i { sub(/@.*/, "", $2); print $2 }')

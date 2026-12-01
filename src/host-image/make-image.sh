@@ -18,10 +18,13 @@ NEED=$(( $(du -sm "$BUNDLE" | cut -f1) + 700 ))   # bundle + packages + slack, M
 truncate -s +${NEED}M "$OUT"
 echo ", +" | sfdisk -q -N 2 --no-reread --no-tell-kernel "$OUT"
 read -r S1 N1 < <(part "$OUT" 1); read -r S2 N2 < <(part "$OUT" 2)
+# A container's /dev is fixed when it starts: loop devices the kernel adds now have no node.
+for i in $(seq 0 127); do [ -b /dev/loop$i ] || mknod /dev/loop$i b 7 $i; done
+L1="" L2=""
+cleanup() { umount -q $W/boot $W/root 2>/dev/null || true; for l in $L1 $L2; do losetup -d $l 2>/dev/null || true; done; }
+trap cleanup EXIT
 L1=$(losetup -f --show -o $((S1*512)) --sizelimit $((N1*512)) "$OUT")
 L2=$(losetup -f --show -o $((S2*512)) --sizelimit $((N2*512)) "$OUT")
-cleanup() { umount -q $W/boot $W/root 2>/dev/null; losetup -d $L1 $L2 2>/dev/null; }
-trap cleanup EXIT
 e2fsck -fy $L2 >/dev/null || [ $? -le 2 ]
 resize2fs -p $L2 >/dev/null
 mkdir -p $W/boot $W/root

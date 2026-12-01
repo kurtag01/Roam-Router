@@ -29,7 +29,9 @@ check_radio() {
 	local path
 	path=$(uci -q get wireless.$1.path)
 	case "$path" in
-		*usb*) [ -z "$usb" ] && usb=$1 ;;
+		# A USB adapter that can only connect to networks cannot be the access point.
+		*usb*) [ "$(/usr/libexec/roam/radios aplimits | jsonfilter -q -e "@['$1']")" = 0 ] && return 0
+			[ -z "$usb" ] && usb=$1 ;;
 		*)     [ -z "$builtin" ] && builtin=$1 ;;
 	esac
 }

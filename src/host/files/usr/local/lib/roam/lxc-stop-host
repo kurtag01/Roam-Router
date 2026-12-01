@@ -1,0 +1,14 @@
+#!/bin/sh
+# LXC stop hook: runs on the host when the router has stopped (or restarts itself), with
+# its network namespace still open (argument net:/proc/PID/fd/N). Takes the Wi-Fi radios
+# back. Otherwise the kernel only returns them once the last network connection of the old
+# router is gone, which can take a minute: too late for the router starting next.
+for a in "$@"; do
+	case "$a" in net:*) ns=${a#net:} ;; esac
+done
+[ -n "$ns" ] || exit 0
+# By index ("phy#0"): iw looks names up in /sys, which shows the host's radios here.
+for n in $(timeout 10 nsenter --net="$ns" iw phy 2>/dev/null | sed -n 's/^[[:space:]]*wiphy index: //p'); do
+	timeout 10 nsenter --net="$ns" iw "phy#$n" set netns 1 && logger -t roam "took Wi-Fi phy#$n back from the router"
+done
+exit 0

@@ -68,6 +68,10 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 
 **A swapped adapter:** if the broadcasting adapter was replaced while the router was off, the router moves your Wi-Fi to the new USB adapter at start-up (`radios boot`).
 
+**A different adapter in the same USB port** gets band and width settings it can do, instead of the old adapter's, and the old settings return when an adapter that can do them does. Adapters that cannot broadcast change nothing.
+
+**Restarts and updates:** the host takes the radios back as the router stops (`lxc-stop-host`) and hands them over again; for 5 minutes it also passes on radios that return late (`roam-hotplug watch`). Before 1.0.8 an open connection to the router (such as a browser on its page) kept the radios away for about a minute, and the restarted router stayed without Wi-Fi. Reproduced in a VM with simulated radios (including updates from 1.0.7); on the Pi 18 restarts with open connections, self-restarts and full ones, brought the Wi-Fi back in 14–18 s. One full restart of an early build did not come up (cause not found; the start hook has time limits since). A router that restarted itself also gets its link to the Pi (192.168.8.2) back. An update after which the Wi-Fi is missing says so.
+
 **Use a good power supply** (5.1 V, 3 A): with low voltage ("Undervoltage detected!" in the system log) a Panda RT5572 lost its USB link and stopped transmitting while the router still showed it as on.
 
 A Wi-Fi 6E adapter that would default to 6 GHz is set to 5 GHz, because 6 GHz only allows WPA3 and many devices can't see it.
@@ -88,6 +92,7 @@ Tested adapters:
 | **Netgear Nighthawk A8000** (AXE3000, USB ID `0846:9065`) | MT7921AU | 2.4, 5, 6 GHz | **1** | Broadcasts My Wi-Fi only: the Wireless page won't turn on Guest or Smart devices Wi-Fi alongside it. The driver always reports 3 dBm broadcast power in access-point mode, so the Wireless page doesn't show the reading; the real power is normal. Tested on the real Pi, 2026-11-30. |
 | **Alfa AWUS036AXML** (AXE3000, USB ID `0e8d:7961`) | MT7921AU | 2.4, 5, 6 GHz | **1** | Same behavior as the Nighthawk A8000. Broadcasts on 5 GHz (channel 36, Wi-Fi 6, 80 MHz) when it takes over from a 2.4 GHz-only adapter. Tested on the real Pi, 2026-11-30, including unplug and replug. |
 | Panda PAU0F (AXE3000) | MT7921AU | 2.4, 5, 6 GHz | 1 (same chip as the A8000) | Driver included; not tested. |
+| **TP-Link** with RTL8188EU (USB ID `0bda:8179`) | RTL8188EU | 2.4 GHz | **0: not supported** | Its Linux driver (`rtl8xxxu`) can connect to networks but not broadcast one. Roam keeps your Wi-Fi off it and says so on the Wireless page. |
 
 Adapters with the same chip should behave the same. **Swapping adapters while the router runs works:** the host moves the new adapter into the router, and the router sets it up (`/usr/libexec/roam/radios added`). In the same USB port (and USB interface) it takes over the old adapter's settings; otherwise My Wi-Fi moves to it, on 5 GHz channel 36 if it has 5 GHz (or 2.4 GHz channel 6). Guest and Smart devices Wi-Fi are turned off if the new adapter can broadcast only one network. Allow about 30–40 seconds.
 

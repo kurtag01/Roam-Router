@@ -42,11 +42,8 @@ return view.extend({
 
 	/* ---------------- Ethernet ---------------- */
 	ethernetCard(nets) {
-		const br = lanBridge();
-		const ports = br ? L.toArray(br.ports) : [];
-		const isWan = ports.indexOf('eth0') < 0 && uci.get('network', 'wan', 'disabled') != '1';
-		const wan = nets.filter((n) => n.getName() == 'wan')[0];
-		const up = isWan && wan && wan.isUp();
+		const st = this.ethernetState(nets);
+		const isWan = st.isWan;
 
 		const proto = E('select', {}, [
 			E('option', { 'value': 'dhcp' }, [ 'Automatic (DHCP)' ]),
@@ -121,12 +118,11 @@ return view.extend({
 				]);
 			}) }, [ 'Use port for Internet' ]);
 
-		return rc.card({ icon: 'ethernet', title: 'Ethernet', off: !up,
-			pill: isWan ? (up ? 'Connected' : 'No connection') : 'LAN port', pillClass: isWan ? (up ? 'ok' : 'warn') : '',
+		return rc.card({ icon: 'ethernet', title: 'Ethernet', off: st.off, pill: st.pill, pillClass: st.pillClass,
 			body: [
 				E('p', { 'class': 'roam-muted' }, [ isWan ? 'The Ethernet port is used as the Internet connection (WAN).'
 					: 'The Ethernet port is a LAN port for a computer or switch. Switch it to Internet mode to plug into a modem or hotel wall jack.' ]),
-				up ? rc.kv([ [ 'IP address', wan.getIPAddr() ], [ 'Gateway', wan.getGatewayAddr() ] ]) : '',
+				E('div', { 'class': 'roam-live' }, [ rc.kv(st.info) ]),
 				fields
 			],
 			actions: [ modeBtn ].concat(isWan ? [ E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, save) }, [ 'Save' ]) ] : [])
@@ -140,13 +136,9 @@ return view.extend({
 			return rc.card({ icon: 'repeater', title: 'Repeater', off: true, pill: 'No radio', pillClass: 'warn', body: [
 				E('p', { 'class': 'roam-muted' }, [ 'No Wi-Fi radio is set up yet. If you just plugged in a USB adapter, give it a minute, then reload. Radios can be assigned on the Wireless page.' ]) ] });
 
-		const sta = wifis.filter((w) => w.getName() == 'wwan')[0];
-		const wwan = nets.filter((n) => n.getName() == 'wwan')[0];
-		const enabled = s.disabled != '1' && s.ssid;
-		const connected = enabled && sta && sta.isUp() && sta.getActiveBSSID() && sta.getActiveBSSID() != '00:00:00:00:00:00';
-		const online = connected && wwan && wwan.isUp() && wwan.getIPAddr();
 		const radio = s.device;
-		const radioDev = (this.radios || []).filter((r) => r.getName() == radio)[0];
+		const st = this.repeaterState(nets, wifis);
+		const enabled = st.enabled;
 
 		const clones = hints.getMACHints().map((h) => ({ mac: h[0].toLowerCase(), label: h[1] || 'device' }));
 		const factory = (!s.macaddr && this.staMac) ? this.staMac : null;
@@ -159,14 +151,7 @@ return view.extend({
 		else
 			body.push(E('p', { 'class': 'roam-muted' }, [ 'Connect this router to an existing Wi-Fi network (hotel, home, phone hotspot) and share it with your devices.' ]));
 		if (enabled)
-			body.push(rc.kv([
-				[ 'Status', online ? 'Online' : (connected ? 'Connected, getting address…' : 'Searching / wrong password?') ],
-				[ 'Signal', (connected && sta.getSignal()) ? E('span', {}, [ rc.signal(sta.getSignal()), ' ', String(sta.getSignal()) + ' dBm' ]) : null ],
-				[ 'IP address', online ? wwan.getIPAddr() : null ],
-				[ 'Gateway', online ? wwan.getGatewayAddr() : null ],
-				[ 'Using radio', radioDev ? radioDev.getI18n() : radio ],
-				[ 'MAC in use', this.staMac ? E('span', { 'class': 'roam-mono' }, [ this.staMac ]) : null ]
-			]));
+			body.push(E('div', { 'class': 'roam-live' }, [ rc.kv(st.info) ]));
 
 		body.push(E('div', { 'class': 'roam-section-title' }, [ 'MAC address of the repeater radio' ]));
 		body.push(E('p', { 'class': 'roam-muted roam-small' }, [ 'This is the address the upstream network (and its captive portal) sees. Use Random for privacy, or copy a device\'s address so a portal you already accepted on that device lets the router in.' ]));
@@ -190,9 +175,50 @@ return view.extend({
 				return rc.apply();
 			}) }, [ 'Disconnect' ]));
 
-		return rc.card({ icon: 'repeater', title: 'Repeater', off: !online,
-			pill: !enabled ? 'Off' : (online ? 'Connected' : 'Connecting'), pillClass: !enabled ? '' : (online ? 'ok' : 'warn'),
+		return rc.card({ icon: 'repeater', title: 'Repeater', off: st.off, pill: st.pill, pillClass: st.pillClass,
 			body: body, actions: actions });
+	},
+
+	/* What the Repeater card shows about the connection; asked again every few seconds. */
+	repeaterState(nets, wifis) {
+		const s = uci.get('wireless', 'wwan');
+		const sta = wifis.filter((w) => w.getName() == 'wwan')[0];
+		const wwan = nets.filter((n) => n.getName() == 'wwan')[0];
+		const enabled = s.disabled != '1' && s.ssid;
+		const connected = enabled && sta && sta.isUp() && sta.getActiveBSSID() && sta.getActiveBSSID() != '00:00:00:00:00:00';
+		const online = connected && wwan && wwan.isUp() && wwan.getIPAddr();
+		const radioDev = (this.radios || []).filter((r) => r.getName() == s.device)[0];
+		const dev = (sta && sta.getIfname() && sta.getDevice) ? sta.getDevice() : null;
+		const staMac = dev && dev.getMAC ? dev.getMAC() : null;
+		return { enabled: enabled, off: !online,
+			pill: !enabled ? 'Off' : (online ? 'Connected' : 'Connecting'), pillClass: !enabled ? '' : (online ? 'ok' : 'warn'),
+			info: [
+				[ 'Status', online ? 'Online' : (connected ? 'Connected, getting address…' : 'Searching / wrong password?') ],
+				[ 'Signal', (connected && sta.getSignal()) ? E('span', {}, [ rc.signal(sta.getSignal()), ' ', String(sta.getSignal()) + ' dBm' ]) : null ],
+				[ 'IP address', online ? wwan.getIPAddr() : null ],
+				[ 'Gateway', online ? wwan.getGatewayAddr() : null ],
+				[ 'Using radio', radioDev ? radioDev.getI18n() : s.device ],
+				[ 'MAC in use', staMac ? E('span', { 'class': 'roam-mono' }, [ staMac ]) : null ]
+			] };
+	},
+
+	ethernetState(nets) {
+		const br = lanBridge();
+		const isWan = (br ? L.toArray(br.ports) : []).indexOf('eth0') < 0 && uci.get('network', 'wan', 'disabled') != '1';
+		const wan = nets.filter((n) => n.getName() == 'wan')[0];
+		const up = isWan && wan && wan.isUp();
+		return { isWan: isWan, off: !up,
+			pill: isWan ? (up ? 'Connected' : 'No connection') : 'LAN port', pillClass: isWan ? (up ? 'ok' : 'warn') : '',
+			info: up ? [ [ 'IP address', wan.getIPAddr() ], [ 'Gateway', wan.getGatewayAddr() ] ] : [] };
+	},
+
+	/* Update a card in place: its badge, icon and connection details, but not its inputs
+	   (a password or MAC address being typed must survive). */
+	updateCard(card, st) {
+		const pill = card.querySelector('.roam-card-head .roam-pill'), ico = card.querySelector('.roam-ico'), live = card.querySelector('.roam-live');
+		if (pill) { pill.textContent = st.pill; pill.className = 'roam-pill ' + st.pillClass; }
+		if (ico) ico.classList.toggle('off', !!st.off);
+		if (live) live.replaceChildren(rc.kv(st.info));
 	},
 
 	scan(radio) {
@@ -289,10 +315,21 @@ return view.extend({
 			this.staMac = dev && dev.getMAC ? dev.getMAC() : null;
 		}
 
+		const rep = this.repeaterCard(nets, wifis, hints), eth = this.ethernetCard(nets);
+		let tether = this.tetherCard(nets);
 		const view = E('div', {}, [
 			E('p', { 'class': 'roam-intro' }, [ 'Choose how this router gets online. Ethernet (WAN), USB tethering and the repeater can all be active; the first one that works is used.' ]),
-			E('div', { 'class': 'roam-grid' }, [ this.repeaterCard(nets, wifis, hints), this.ethernetCard(nets), this.tetherCard(nets) ])
+			E('div', { 'class': 'roam-grid' }, [ rep, eth, tether ])
 		]);
+
+		/* Keep the connection status current (joining a network takes a while). */
+		poll.add(() => Promise.resolve(network.flushCache()).then(() => Promise.all([ network.getNetworks(), network.getWifiNetworks() ])).then((d) => {
+			if (uci.get('wireless', 'wwan')) this.updateCard(rep, this.repeaterState(d[0], d[1]));
+			this.updateCard(eth, this.ethernetState(d[0]));
+			const t = this.tetherCard(d[0]);
+			tether.replaceWith(t);
+			tether = t;
+		}).catch(() => null), 3);
 
 		return view;
 	},

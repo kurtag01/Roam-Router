@@ -40,3 +40,5 @@ lxc.net.1.flags = up
 
 # Hand all Wi-Fi radios to the router before it boots.
 lxc.hook.start-host = /usr/local/lib/roam/lxc-start-host
+# ...and take them back when it stops.
+lxc.hook.stop = /usr/local/lib/roam/lxc-stop-host

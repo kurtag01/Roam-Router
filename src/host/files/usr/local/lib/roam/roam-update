@@ -61,6 +61,7 @@ router_ok() {   # is the router container up and answering?
 	local c; c=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$ROUTER")
 	[[ $c == 200 || $c == 403 ]]
 }
+radios() { ratt /bin/ls /sys/class/ieee80211 2>/dev/null | wc -w; }   # Wi-Fi radios the router has
 host_files() {   # copy the current bundle's host files into place (as install.sh does)
 	cp -r /opt/roam-setup/files/. /
 	sed -i "s/@ETH@/$ETH/g" /etc/NetworkManager/conf.d/90-roam.conf 2>/dev/null
@@ -138,6 +139,7 @@ trap 'rc=$?; (( DONE || ! STOPPED )) || rollback "the update stopped unexpectedl
 
 status restarting "Installing Roam $LATEST: the router restarts now (1 to 2 minutes)." "$LATEST"
 sleep 3   # let the Updates page see this message
+HAD_RADIOS=$(radios)
 systemctl stop roam-router.service; STOPPED=1
 rm -rf "$C/rootfs.prev"; mv "$C/rootfs" "$C/rootfs.prev"; SWAPPED_ROOTFS=1
 mkdir -p "$C/rootfs"
@@ -167,6 +169,12 @@ if (( APPS_CHANGED )); then
 	systemctl restart roam-apps.service || log "WARNING: apps did not restart (journalctl -u roam-apps)"
 fi
 systemctl restart roam-update.path 2>/dev/null
-status done "Updated to Roam $LATEST." "$LATEST"
+# The Wi-Fi radios can take a moment to come back (roam-hotplug watch).
+for _ in $(seq 1 24); do (( $(radios) >= HAD_RADIOS )) && break; sleep 5; done
+if (( $(radios) >= HAD_RADIOS )); then
+	status done "Updated to Roam $LATEST." "$LATEST"
+else
+	status done "Updated to Roam $LATEST, but the Wi-Fi did not come back. Unplug the Pi for a few seconds and plug it back in." "$LATEST"
+fi
 rm -f "$W/$FILE"
 exit 0

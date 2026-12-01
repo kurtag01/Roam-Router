@@ -64,6 +64,8 @@ return view.extend({
 		const max = (this.apLimits || {})[radio];
 		const names = { ap: 'My Wi-Fi', guest: 'Guest Wi-Fi', iot: 'Smart devices Wi-Fi' };
 		const list = [ 'ap', 'guest', 'iot' ].filter((x) => on[x]);
+		if (max === 0 && list.length)
+			return 'This Wi-Fi adapter cannot broadcast a network, it can only connect to one. Use another adapter for your Wi-Fi (see the list of adapters in the Roam README).';
 		if (!max || list.length <= max) return null;
 		return 'This Wi-Fi adapter can broadcast only ' + (max == 1 ? 'one network' : max + ' networks') +
 			' at a time, and this would turn on ' + list.length + ' (' + list.map((x) => names[x]).join(', ') +
@@ -244,6 +246,7 @@ return view.extend({
 		};
 
 		return rc.card({ icon: 'radio', title: 'Radios', cls: 'roam-wide', body: [
+			(this.apLimits || {})[apRadio] === 0 ? E('p', { 'class': 'alert-message warning' }, [ 'Your Wi-Fi is not on the air: the adapter chosen to broadcast it (' + apRadio + ') cannot broadcast a network, it can only connect to one. Use another USB adapter.' ]) : '',
 			table,
 			E('div', { 'class': 'roam-section-title' }, [ 'Roles' ]),
 			field('Broadcast my Wi-Fi with', apSel, 'The radio your phones and laptops connect to.'),

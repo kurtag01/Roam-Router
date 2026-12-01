@@ -78,7 +78,7 @@ compose() { if docker compose version >/dev/null 2>&1; then docker compose "$@";
 echo "== Host files"
 cp -r "$HERE/files/." /
 sed -i "s/@ETH@/$ETH/g" /etc/NetworkManager/conf.d/90-roam.conf
-chmod 755 /usr/local/lib/roam/lxc-start-host /usr/local/lib/roam/host-link /usr/local/lib/roam/roam-hotplug \
+chmod 755 /usr/local/lib/roam/lxc-start-host /usr/local/lib/roam/lxc-stop-host /usr/local/lib/roam/host-link /usr/local/lib/roam/roam-hotplug \
 	/usr/local/lib/roam/clock-jump /usr/local/lib/roam/roam-update
 # Settings the updater (roam-update) reuses; other lines (e.g. ROAM_UPDATE_BASE) are kept.
 mkdir -p /etc/roam
