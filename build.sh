@@ -2,6 +2,8 @@
 # Builds the "Roam" OpenWrt travel-router image with the official OpenWrt Image Builder.
 #
 #   ./build.sh            Raspberry Pi 4 SD-card image  ->  output/*rpi-4*-factory.img.gz
+#   ./build.sh rpi3       Raspberry Pi 3 SD-card image (also Zero 2 W, Pi 2 v1.2; router only)
+#   ./build.sh rpi5       Raspberry Pi 5 SD-card image (also CM5; router only; not tested)
 #   ./build.sh x86test    x86-64 test image (with simulated Wi-Fi radios) for a QEMU VM
 #   ./build.sh ct-arm64   router as a container rootfs (Roam host); ct-x86 for a test VM
 #   ./build.sh host-bundle  installer folder for an existing Raspberry Pi OS
@@ -100,10 +102,12 @@ fi
 
 if [[ $MODE == release ]]; then
   # Everything a GitHub release needs, in output/release/.
-  "$0" rpi4 && "$0" ct-arm64 && "$0" host-bundle && "$0" host-image
+  "$0" rpi4 && "$0" rpi3 && "$0" ct-arm64 && "$0" host-bundle && "$0" host-image
   R="$HERE/output/release"; rm -rf "$R"; mkdir -p "$R"; V="$ROAM_VERSION"
-  cp "$HERE"/output/*roam*rpi-4-squashfs-factory.img.gz "$R/roam-$V-rpi4-factory.img.gz"
-  cp "$HERE"/output/*roam*rpi-4-squashfs-sysupgrade.img.gz "$R/roam-$V-rpi4-sysupgrade.img.gz"
+  for n in 4 3; do
+    cp "$HERE"/output/openwrt-$VER-roam-*-rpi-$n-squashfs-factory.img.gz "$R/roam-$V-rpi$n-factory.img.gz"
+    cp "$HERE"/output/openwrt-$VER-roam-*-rpi-$n-squashfs-sysupgrade.img.gz "$R/roam-$V-rpi$n-sysupgrade.img.gz"
+  done
   cp "$HERE/output/roam-host.tar.gz" "$R/roam-host-$V.tar.gz"
   cp "$HERE/output/roam-host-pi4-$V.img.xz" "$R/"
   cat > "$R/roam-release.json" <<EOT
@@ -115,6 +119,8 @@ if [[ $MODE == release ]]; then
   "files": {
     "rpi4": "roam-$V-rpi4-sysupgrade.img.gz",
     "rpi4-factory": "roam-$V-rpi4-factory.img.gz",
+    "rpi3": "roam-$V-rpi3-sysupgrade.img.gz",
+    "rpi3-factory": "roam-$V-rpi3-factory.img.gz",
     "host": "roam-host-$V.tar.gz",
     "host-image": "roam-host-pi4-$V.img.xz"
   }
@@ -139,11 +145,14 @@ fi
 
 case "$MODE" in
   rpi4)    TGT="bcm27xx/bcm2711"; TGTN="bcm27xx-bcm2711"; PROFILE="rpi-4" ;;
+  # 64-bit: Pi 3A+/3B/3B+, Zero 2 W, Pi 2 v1.2. Router only (1 GB RAM or less).
+  rpi3)    TGT="bcm27xx/bcm2710"; TGTN="bcm27xx-bcm2710"; PROFILE="rpi-3" ;;
+  rpi5)    TGT="bcm27xx/bcm2712"; TGTN="bcm27xx-bcm2712"; PROFILE="rpi-5" ;;
   x86test) TGT="x86/64";          TGTN="x86-64";          PROFILE="generic" ;;
   # Router as an LXC container on Raspberry Pi OS (aarch64) / test VM (x86_64):
   ct-arm64) TGT="armsr/armv8";     TGTN="armsr-armv8";     PROFILE="generic" ;;
   ct-x86)  TGT="x86/64";           TGTN="x86-64";          PROFILE="generic" ;;
-  *) echo "usage: $0 [rpi4|x86test|ct-arm64|ct-x86|host-bundle|host-image|release]" >&2; exit 1 ;;
+  *) echo "usage: $0 [rpi4|rpi3|rpi5|x86test|ct-arm64|ct-x86|host-bundle|host-image|release]" >&2; exit 1 ;;
 esac
 CONTAINER=0; [[ $MODE == ct-* ]] && CONTAINER=1
 
@@ -175,6 +184,8 @@ PKGS=(
   # Update downloads (uclient-fetch hangs on github.com):
   curl
 )
+# MT7916 M.2 card on the Compute Module 5 test rig (2.4 + 5 GHz access point):
+[[ $MODE == rpi5 ]] && PKGS+=(kmod-mt7915e kmod-mt7916-firmware)
 [[ $MODE == x86test ]] && PKGS+=(kmod-mac80211-hwsim ip-full kmod-veth)
 # Container: the host's kernel and drivers are used, so no kernel modules/firmware/USB tools.
 if (( CONTAINER )); then
@@ -216,12 +227,12 @@ rsync -a --delete "$HERE/src/files/" "$STAGE/"
 sed -i "s|roam.css?v=1|roam.css?v=$(date +%Y%m%d%H%M)|" "$STAGE/usr/share/ucode/luci/template/themes/roam/header.ut"
 chmod 0755 "$STAGE/etc/init.d/"* "$STAGE/etc/uci-defaults/"* "$STAGE/usr/libexec/roam/"*
 # Version stamp + release key for the updater (/usr/libexec/roam/update).
-case "$MODE" in rpi4) T=rpi4 ;; x86test) T=x86test ;; *) T=container ;; esac
+case "$MODE" in rpi4|rpi3|rpi5) T=$MODE ;; x86test) T=x86test ;; *) T=container ;; esac
 release_info "$T" > "$STAGE/etc/roam-release"
 mkdir -p "$STAGE/etc/roam"
 if [[ -f $PUBKEY ]]; then cp "$PUBKEY" "$STAGE/etc/roam/release.pub"; else rm -f "$STAGE/etc/roam/release.pub"; fi
 # UniFi Teleport client (experimental VPN option), built from pinned source.
-case "$MODE" in rpi4|ct-arm64) GOARCH_=arm64 ;; *) GOARCH_=amd64 ;; esac
+case "$MODE" in rpi4|rpi3|rpi5|ct-arm64) GOARCH_=arm64 ;; *) GOARCH_=amd64 ;; esac
 "$HERE/src/teleport/build.sh" "$GOARCH_" "$STAGE"
 chmod 0755 "$STAGE/lib/netifd/proto/teleport.sh" "$STAGE/lib/netifd/teleport-hook"
 
@@ -236,9 +247,9 @@ if (( CONTAINER )); then
   ARCH=${MODE#ct-}
   cp -v "$OUTDIR"/*roam-$TGTN-generic-rootfs.tar.gz "$HERE/output/container/roam-openwrt-$ARCH-rootfs.tar.gz"
   (cd "$HERE/output/container" && sha256sum *.tar.gz > SHA256SUMS)
-elif [[ $MODE == rpi4 ]]; then
-  cp -v "$OUTDIR"/*roam*rpi-4-squashfs-factory.img.gz "$OUTDIR"/*roam*rpi-4-squashfs-sysupgrade.img.gz "$HERE/output/"
-  cp -v "$OUTDIR"/*roam*rpi-4.manifest "$HERE/output/" 2>/dev/null || true
+elif [[ $MODE == rpi4 || $MODE == rpi3 || $MODE == rpi5 ]]; then
+  cp -v "$OUTDIR"/*roam*$PROFILE-squashfs-factory.img.gz "$OUTDIR"/*roam*$PROFILE-squashfs-sysupgrade.img.gz "$HERE/output/"
+  cp -v "$OUTDIR"/*roam*$PROFILE.manifest "$HERE/output/" 2>/dev/null || true
   (cd "$HERE/output" && sha256sum *.img.gz > SHA256SUMS)
 else
   mkdir -p "$HERE/output/test-vm"

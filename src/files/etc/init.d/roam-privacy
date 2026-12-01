@@ -7,6 +7,7 @@
 START=15
 
 start() {
+	/usr/libexec/roam/identity boot   # a new Wi-Fi identity waiting for this start
 	fix_fullmac_mac
 	fix_dhcp_vendorid
 }

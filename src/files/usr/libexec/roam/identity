@@ -1,0 +1,62 @@
+#!/bin/sh
+# New Wi-Fi identity: another network name and new random addresses (passwords stay).
+#
+#   identity now <name> <network>...     at once; networks: ap guest iot
+#   identity later <name> <network>...   the next time the router starts, so the new
+#                                        identity is never seen at the present place
+#   identity cancel                      forget the one waiting for the next start
+#   identity boot                        apply it (by roam-privacy, before Wi-Fi starts)
+#
+# With "now" the radios are off while the name changes: the new name never appears with
+# the old address, nor the old name with the new one.
+
+check() {   # check <name> <network>...
+	local name=$1 n len
+	shift
+	[ -n "$name" ] && [ $# -gt 0 ] || return 1
+	case "$name" in *[![:print:]]*) printf '%s' "$name" | grep -q '[[:cntrl:]]' && return 1 ;; esac
+	[ "$(printf '%s' "$name" | grep -c '')" = 1 ] || return 1
+	for n in "$@"; do
+		case "$n" in ap) len=32 ;; guest) len=26 ;; iot) len=24 ;; *) return 1 ;; esac
+		[ "$(printf '%s' "$name" | wc -c)" -le $len ] || return 1
+	done
+}
+
+write() {   # write <name> <network>...
+	local name=$1 n s
+	shift
+	for n in "$@"; do
+		uci -q get wireless.$n >/dev/null || continue
+		case "$n" in guest) s=-Guest ;; iot) s=-Devices ;; *) s= ;; esac
+		uci set "wireless.$n.ssid=$name$s"
+		uci set "wireless.$n.macaddr=random"
+	done
+	uci commit wireless
+}
+
+forget() { uci -q delete roam.identity && uci commit roam; return 0; }
+
+case "$1" in
+	now)
+		shift; check "$@" || { echo "invalid name or networks" >&2; exit 1; }
+		forget
+		( sleep 2; /sbin/wifi down; sleep 2; write "$@"; /sbin/wifi up
+		  logger -t roam "new Wi-Fi identity" ) </dev/null >/dev/null 2>&1 & ;;
+	later)
+		shift; check "$@" || { echo "invalid name or networks" >&2; exit 1; }
+		name=$1; shift
+		forget
+		uci set roam.identity=identity
+		uci set "roam.identity.name=$name"
+		uci set "roam.identity.networks=$*"
+		uci commit roam ;;
+	cancel) forget ;;
+	boot)
+		name=$(uci -q get roam.identity.name) || exit 0
+		nets=$(uci -q get roam.identity.networks)
+		forget
+		# shellcheck disable=SC2086
+		check "$name" $nets && write "$name" $nets && logger -t roam "new Wi-Fi identity" ;;
+	*) sed -n '4,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+exit 0

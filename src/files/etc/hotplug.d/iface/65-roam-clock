@@ -1,0 +1,5 @@
+#!/bin/sh
+# A new uplink or VPN: if the VPN does not answer, the clock may be behind.
+case "$ACTION" in ifup) ;; *) exit 0 ;; esac
+case "$INTERFACE" in wan|wwan|tether|tether_ios|wgclient|teleport) ;; *) exit 0 ;; esac
+( sleep 20; /usr/libexec/roam/clock check ) </dev/null >/dev/null 2>&1 &

@@ -1,0 +1,167 @@
+#!/bin/sh
+# Keeps a router without a battery clock able to start its VPN.
+#
+#   clock check   the VPN does not answer: get the time past the VPN and set the clock
+#   clock save    remember the time for the next start (a correct clock only)
+#   clock tick    both, as needed (every minute, by cron)
+#   clock synced  the time is correct (by ntpd, see /etc/hotplug.d/ntp)
+#
+# After a start the clock goes on from the newest file in /etc. A WireGuard server ignores
+# a client whose clock is behind that client's last connection, and NTP and DNS go through
+# the VPN: nothing would ever correct it. So the time is saved, and if that is not enough
+# it is asked for past the VPN, with HTTPS, from a server the sign-in check (portal) asks
+# anyway: a certificate proves the answer. A forged time could lock the router out, as the
+# server would then ignore it until that time; so plain answers are never trusted, and the
+# clock is only moved forward.
+#
+# In the container the Pi keeps (and saves) the time.
+
+. /lib/functions/network.sh
+
+UPLINKS="wan wwan tether tether_ios"
+HOSTS="connectivitycheck.gstatic.com cp.cloudflare.com"
+SAVED=/etc/roam-clock
+SYNCED=/var/run/roam-clock.synced
+TRIED=/var/run/roam-clock.tried
+LOCK=/var/run/roam-clock.lock
+TABLE=5460     # default route of the uplink, as in portal
+PREF=5295
+
+log() { logger -t roam-clock "$*"; }
+up() { cut -d. -f1 /proc/uptime; }
+
+uplink() {
+	local i
+	DEV=""; GW=""; DNS=""
+	network_flush_cache
+	for i in $UPLINKS; do
+		network_is_up $i || continue
+		network_get_gateway GW $i
+		[ -n "$GW" ] || continue
+		network_get_device DEV $i
+		DNS=$(ifstatus $i | jsonfilter -e '@["dns-server"][0]' -e '@.inactive["dns-server"][0]' 2>/dev/null | grep -m1 -E '^[0-9.]+$')
+		[ "$(uci -q get roam.main.killswitch)" = 1 ] && DNS=$(uci -q get roam.main.ks_boot_dns)
+		[ -n "$DNS" ] && return 0
+	done
+	return 1
+}
+
+vpn_waiting() {   # is a VPN on that does not answer?
+	local hs now
+	now=$(date +%s)
+	if [ "$(uci -q get network.wgclient.proto)" = wireguard ] && [ "$(uci -q get network.wgclient.disabled)" != 1 ]; then
+		hs=$(wg show wgclient latest-handshakes 2>/dev/null | awk '{ print $2; exit }')
+		[ -n "$hs" ] && { [ "$hs" = 0 ] || [ $((now - hs)) -gt 180 ]; } && return 0
+	fi
+	[ "$(uci -q get network.teleport.proto)" = teleport ] && [ "$(uci -q get network.teleport.disabled)" != 1 ] &&
+		! grep -q '"state":"connected"' /var/run/teleport.json 2>/dev/null && return 0
+	return 1
+}
+
+resolve() {
+	nslookup "$1" "$DNS" 2>/dev/null | awk '/^Name:/ { n = 1 } n && /^Address/ { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { print $i; exit } }'
+}
+
+ask() {   # ask <http|https> <host> <ip>: the server's time (seconds), past the VPN
+	local d port=80
+	[ "$1" = https ] && port=443
+	d=$(curl -s -m 8 -o /dev/null -D - --resolve "$2:$port:$3" "$1://$2/generate_204" | tr -d '\r' |
+		sed -n 's/^[Dd]ate: *[A-Za-z]*, *\([0-9]* [A-Za-z]* [0-9]* [0-9:]*\) GMT$/\1/p' | head -1)
+	[ -n "$d" ] && date -u -D '%d %b %Y %H:%M:%S' -d "$d" +%s 2>/dev/null
+}
+
+set_forward() {   # set_forward <seconds>
+	[ "$1" -gt "$(date +%s)" ] && date -u -s "@$1" >/dev/null
+}
+
+# While an unproven time is tried, the VPN must not send anything with it.
+vpn_hold() {
+	local e
+	for e in $(wg show wgclient endpoints 2>/dev/null | awk '{ print $2 }'); do
+		case "$e" in \[*|'(none)') ip -6 rule add pref $PREF to "$(echo "${e#[}" | sed 's/\].*//')" prohibit 2>/dev/null ;;
+			*) ip rule add pref $PREF to "${e%:*}" prohibit ;; esac
+	done
+	ip rule add pref $PREF fwmark 0x5450 prohibit
+	ip -6 rule add pref $PREF fwmark 0x5450 prohibit 2>/dev/null
+}
+rules_off() {
+	while ip rule del pref $PREF 2>/dev/null; do :; done
+	while ip -6 rule del pref $PREF 2>/dev/null; do :; done
+}
+
+# A clock too old for the server's certificate (not valid "yet"): try the server's unproven
+# time, then let the certificate decide. Prints the proven time, or puts the clock back.
+try_unproven() {   # try_unproven <host> <ip>
+	local t0 u0 t
+	t=$(ask http "$1" "$2")
+	t0=$(date +%s); u0=$(up)
+	[ -n "$t" ] && [ "$t" -gt $((t0 + 3600)) ] || return 1
+	vpn_hold
+	date -u -s "@$t" >/dev/null
+	t=$(ask https "$1" "$2")
+	if [ -n "$t" ]; then
+		date -u -s "@$t" >/dev/null
+	else
+		date -u -s "@$((t0 + $(up) - u0))" >/dev/null
+	fi
+	[ -n "$t" ]
+}
+
+check() {
+	local last now host ip t old
+	vpn_waiting || { rm -f $TRIED; return 0; }
+	# At once, then every 10 minutes: an unreachable VPN server is not the clock's fault.
+	now=$(up); last=$(cat $TRIED 2>/dev/null)
+	[ -n "$last" ] && [ $((now - last)) -lt 600 ] && return 0
+	uplink || return 0
+	[ -n "$(find $LOCK -maxdepth 0 -mmin +5 2>/dev/null)" ] && rmdir $LOCK 2>/dev/null
+	mkdir $LOCK 2>/dev/null || return 0
+	trap 'rules_off; rmdir $LOCK 2>/dev/null' EXIT INT TERM
+	rules_off
+	ip route replace default via "$GW" dev "$DEV" table $TABLE
+	old=$(date +%s)
+	for host in $HOSTS; do
+		ip rule add pref $PREF iif lo to "$DNS" lookup $TABLE
+		ip=$(resolve $host)
+		[ -n "$ip" ] || { rules_off; continue; }
+		ip rule add pref $PREF iif lo to "$ip" lookup $TABLE
+		t=$(ask https $host "$ip")
+		if [ -n "$t" ]; then
+			echo "$now" > $TRIED
+			[ "$t" -gt $(($(date +%s) + 5)) ] && set_forward "$t"
+			break
+		elif try_unproven $host "$ip"; then
+			echo "$now" > $TRIED; t=1
+			break
+		fi
+		rules_off
+	done
+	rules_off
+	[ -n "$t" ] || return 0          # no answer (hotel sign-in page?): again in a minute
+	now=$(date +%s)
+	if [ $((now - old)) -gt 60 ]; then
+		log "clock was behind by $((now - old)) s; set so that the VPN can connect"
+		synced
+	fi
+}
+
+synced() { : > $SYNCED; save; }
+save() {
+	[ -e $SYNCED ] || return 0
+	touch $SAVED
+}
+
+# The Pi keeps the time of the container (which may not set it).
+[ "$(sed -n 's/^ROAM_TARGET=//p' /etc/roam-release)" = container ] && exit 0
+
+case "$1" in
+	check) check ;;
+	save) save ;;
+	synced) synced ;;
+	tick)
+		check
+		# Every 10 minutes: few writes to the card, and the VPN waits at most that long.
+		[ $(($(date +%s) / 60 % 10)) = 0 ] && save ;;
+	*) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+exit 0

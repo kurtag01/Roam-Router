@@ -105,6 +105,9 @@
     "/usr/libexec/roam/mac-apply": [
      "exec"
     ],
+    "/usr/libexec/roam/identity": [
+     "exec"
+    ],
     "/usr/libexec/roam/doh-set": [
      "exec"
     ],

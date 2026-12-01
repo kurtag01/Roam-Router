@@ -34,10 +34,12 @@ pieces:
    - a Dependabot pull request for an app image,
    - your own changes, with `ROAM_VERSION` bumped in `versions.env`.
 2. **Wait for the Build check** on the pull request (about 40–60 minutes). It builds
-   everything; test images (standalone router) are attached to the run for 7 days.
+   everything; test images (standalone routers) are attached to the run for 7 days.
 3. **Test on real hardware** before merging, at least:
    - flash the standalone image or the host image on a spare SD card, run the first
      start (password page, Wi-Fi, Repeater, VPN, Games, Plex);
+   - flash the Pi 3 image on a Pi 3 (first start, Wi-Fi, Repeater) when the release
+     changes the router's packages, drivers or Wi-Fi setup;
    - an **update from the current release** with settings (point a test router at the
      test files: see "Testing an update" below).
 4. **Merge, then tag:** `git tag v1.2.3 && git push origin v1.2.3` (the tag must equal
@@ -58,6 +60,14 @@ never install a version older than they run, so fix forward with a new version.
 - **Raspberry Pi OS:** set `PIOS_RELEASE`, `PIOS_FILE` and `PIOS_SHA256`, and check the
   image's `.sig` file with `gpg --verify` before pinning the checksum. The build stops if
   the download does not match.
+
+## Adding a board
+
+A standalone board needs a build target in `build.sh` (OpenWrt target and profile), its
+own `ROAM_TARGET` name, its files in the `release` step and `roam-release.json` (the key
+is the `ROAM_TARGET`; without it the board's Updates page reports an error when a newer
+release exists), a name in `view/roam/update.js`, and a line in the release notes
+(`build.yml`) and README. `sysupgrade` refuses another board's image.
 
 ## Version numbers
 

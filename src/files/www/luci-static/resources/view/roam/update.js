@@ -13,6 +13,8 @@ const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ '
 const RUNNING = [ 'requested', 'downloading', 'verifying', 'installing', 'restarting' ];
 const DEVICE = {
 	rpi4: 'Raspberry Pi 4 (standalone router)',
+	rpi5: 'Raspberry Pi 5 (standalone router)',
+	rpi3: 'Raspberry Pi 3 (standalone router)',
 	container: 'Roam host (Raspberry Pi OS + router + apps)',
 	x86test: 'Test VM'
 };

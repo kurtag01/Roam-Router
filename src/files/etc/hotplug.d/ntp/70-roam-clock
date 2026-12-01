@@ -1,0 +1,4 @@
+#!/bin/sh
+# ntpd has the time (on a container, the Pi keeps it).
+case "$ACTION" in stratum|step) ;; *) exit 0 ;; esac
+[ "$ACTION" = step ] || [ "${stratum:-16}" -lt 16 ] && /usr/libexec/roam/clock synced

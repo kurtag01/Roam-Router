@@ -1,0 +1,5 @@
+#!/bin/sh
+# Keep a router without a battery clock able to start its VPN: /usr/libexec/roam/clock
+touch /etc/crontabs/root
+grep -q 'roam/clock tick' /etc/crontabs/root || echo '* * * * * /usr/libexec/roam/clock tick' >> /etc/crontabs/root
+exit 0

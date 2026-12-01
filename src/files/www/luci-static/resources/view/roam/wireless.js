@@ -34,6 +34,15 @@ const CHANNELS = {
 	'6g': [ 'auto', '5', '21', '37', '53', '69', '85' ]
 };
 
+/* Neutral network names: no brand, nothing from the hardware, like an ordinary home network. */
+const WORDS_A = [ 'Amber', 'Autumn', 'Birch', 'Blue', 'Bright', 'Cedar', 'Cherry', 'Clear', 'Coral', 'Copper', 'Crystal', 'Desert', 'Golden', 'Granite', 'Green', 'Harbor', 'Hazel', 'Indigo', 'Ivory', 'Juniper', 'Lake', 'Maple', 'Meadow', 'Misty', 'North', 'Ocean', 'Olive', 'Orchard', 'Pine', 'Prairie', 'Quiet', 'River', 'Rose', 'Silver', 'South', 'Spruce', 'Stone', 'Summer', 'Sunny', 'Valley', 'Violet', 'West', 'Willow', 'Winter' ];
+const WORDS_B = [ 'Acres', 'Bay', 'Bend', 'Bluff', 'Bridge', 'Brook', 'Canyon', 'Cottage', 'Cove', 'Creek', 'Crest', 'Dale', 'Falls', 'Field', 'Forest', 'Gardens', 'Glen', 'Grove', 'Heights', 'Hill', 'Hollow', 'House', 'Isle', 'Lane', 'Lodge', 'Manor', 'Mill', 'Park', 'Peak', 'Place', 'Point', 'Pond', 'Ridge', 'Shore', 'Spring', 'Terrace', 'Trail', 'View', 'Villa', 'Way', 'Woods', 'Yard' ];
+function randomName() {
+	const r = new Uint32Array(3);
+	window.crypto.getRandomValues(r);
+	return WORDS_A[r[0] % WORDS_A.length] + WORDS_B[r[1] % WORDS_B.length] + (10 + r[2] % 90);
+}
+
 function sel(options, value) {
 	const s = E('select', {}, options.map((o) => E('option', { 'value': o[0] }, [ o[1] ])));
 	s.value = value;
@@ -260,6 +269,73 @@ return view.extend({
 		], actions: [ E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, save) }, [ 'Save radios' ]) ] });
 	},
 
+	/* New identity for the next trip: other names and addresses, same passwords.
+	   /usr/libexec/roam/identity */
+	identityCard() {
+		const waiting = uci.get('roam', 'identity', 'name');
+		const run = (args) => fs.exec('/usr/libexec/roam/identity', args);
+		const cancel = () => run([ 'cancel' ]).then(() => location.reload());
+		return rc.card({ icon: 'eye', title: 'Wi-Fi identity', cls: 'roam-wide',
+			pill: waiting ? 'Waiting for restart' : '', pillClass: 'warn', body: [
+			waiting ? E('p', {}, [ 'The next time this router starts, its Wi-Fi is called ', E('strong', { 'class': 'roam-mono' }, [ waiting ]), '. Same password as now.' ]) : '',
+			E('p', {}, [ 'Anyone nearby can record your network\'s name and address, and recognise this router when the same ones appear somewhere else. Change them before each trip.' ]),
+			E('p', { 'class': 'roam-muted roam-small' }, [ 'A new identity is an ordinary-looking name and new random addresses. Your Wi-Fi passwords stay the same, and your devices join the new name once. It cannot hide everything: the devices you carry, and the strength and kind of the radio, can still be noticed.' ])
+		], actions: [
+			E('button', { 'class': 'btn cbi-button-action', 'click': () => this.newIdentity() }, [ 'New identity…' ]),
+			waiting ? E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, cancel) }, [ 'Keep the present one' ]) : ''
+		] });
+	},
+
+	newIdentity() {
+		const base = E('input', { 'type': 'text', 'maxlength': 24, 'value': randomName() });
+		const rows = [ [ 'ap', 'My Wi-Fi', '', true ], [ 'guest', 'Guest Wi-Fi', '-Guest', true ], [ 'iot', 'Smart devices Wi-Fi', '-Devices', false ] ]
+			.filter((r) => uci.get('wireless', r[0]))
+			.map((r) => {
+				const box = E('input', { 'type': 'checkbox', 'checked': r[3] ? '' : null });
+				const out = E('strong', { 'class': 'roam-mono' });
+				const label = E('div', {}, [ E('label', {}, [ box, ' ' + r[1] + ': ' ]), out,
+					r[0] == 'iot' ? E('div', { 'class': 'roam-small roam-muted' }, [ 'Each TV, camera or plug has to be set up with the new name.' ]) : '' ]);
+				return { sid: r[0], suffix: r[2], box: box, out: out, node: label };
+			});
+		const sync = () => rows.forEach((r) => { r.out.textContent = r.box.checked ? base.value.trim() + r.suffix : 'not changed'; });
+		base.addEventListener('input', sync);
+		rows.forEach((r) => r.box.addEventListener('change', sync));
+		sync();
+
+		const later = E('input', { 'type': 'radio', 'name': 'when', 'checked': '' });
+		const now = E('input', { 'type': 'radio', 'name': 'when' });
+
+		const go = () => {
+			const name = base.value.trim(), chosen = rows.filter((r) => r.box.checked);
+			if (!name || !chosen.length) return rc.note('Choose a name and at least one network.', 'warning');
+			const bytes = (s) => new TextEncoder().encode(s).length;
+			if (chosen.some((r) => bytes(name + r.suffix) > 32)) return rc.note('This name is too long.', 'warning');
+			return fs.exec('/usr/libexec/roam/identity', [ now.checked ? 'now' : 'later', name ].concat(chosen.map((r) => r.sid))).then((res) => {
+				if (res.code) throw new Error(res.stderr || 'The router refused this name.');
+				if (!now.checked) return location.reload();
+				ui.showModal('New Wi-Fi identity', [
+					E('p', {}, [ 'Your Wi-Fi is restarting as ', E('strong', { 'class': 'roam-mono' }, [ name ]), '. Join it with the same password as before, then reload this page.' ]),
+					E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': () => location.reload() }, [ 'Reload' ]) ])
+				]);
+			}).catch((e) => rc.note('The identity was not changed: ' + e.message, 'warning'));
+		};
+
+		ui.showModal('New Wi-Fi identity', [
+			E('p', {}, [ E('strong', {}, [ 'Note the new name.' ]), ' Your devices have to join it once, with the same password as before.' ]),
+			field('Network name', E('div', { 'class': 'roam-mac' }, [ base, E('button', { 'class': 'btn cbi-button', 'type': 'button', 'click': () => { base.value = randomName(); sync(); } }, [ 'Another' ]) ])),
+			E('div', { 'class': 'roam-identity' }, rows.map((r) => r.node)),
+			E('div', { 'class': 'roam-section-title' }, [ 'When' ]),
+			E('div', {}, [ E('label', {}, [ later, ' The next time this router starts' ]),
+				E('div', { 'class': 'roam-small roam-muted' }, [ 'Best for a trip: the new name is never seen here. Turn the router off when you leave.' ]) ]),
+			E('div', {}, [ E('label', {}, [ now, ' Now' ]),
+				E('div', { 'class': 'roam-small roam-muted' }, [ 'Your devices disconnect in a few seconds. Someone watching here can tell that one network replaced the other.' ]) ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ',
+				E('button', { 'class': 'btn cbi-button-positive', 'click': ui.createHandlerFn(this, go) }, [ 'Change identity' ])
+			])
+		]);
+	},
+
 	render(data) {
 		const radios = data[1], wifis = data[2];
 		return E('div', {}, [
@@ -269,6 +345,7 @@ return view.extend({
 				this.ssidCard('guest', 'Guest Wi-Fi', 'guest', wifis),
 				this.iotCard(wifis)
 			]),
+			this.identityCard(),
 			this.radiosCard(radios, wifis)
 		]);
 	},

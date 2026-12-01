@@ -1,4 +1,4 @@
-# Roam: OpenWrt travel router for Raspberry Pi 4
+# Roam: OpenWrt travel router for Raspberry Pi 4 and 3
 
 Stock **OpenWrt 25.12.6** (same packages, kernel and security updates as the official
 image) with a simpler, card-based web interface laid out like a commercial travel router.
@@ -8,16 +8,38 @@ under **Advanced Settings** in the sidebar.
 **Download:** the newest images are on the [Releases page](https://github.com/kurtag01/Roam-Router/releases/latest):
 - `roam-host-pi4-<version>.img.xz`: Pi 4 as router **plus Games (RomM) and Plex**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
 - `roam-<version>-rpi4-factory.img.gz`: Pi 4 as a router only. Flash to an SD card.
+- `roam-<version>-rpi3-factory.img.gz`: Pi 3 as a router only. Flash to an SD card. See [Supported boards](#supported-boards).
 
 Installed routers update themselves from the same page: see [Updates](#updates).
 
+## Supported boards
+
+| Board | Router only | Router + Games + Plex | Notes |
+|---|---|---|---|
+| Pi 4 | Yes | Yes | 8 GB model tested. |
+| Pi 3 Model B | Yes | No (1 GB RAM) | Tested. 2.4 GHz built-in Wi-Fi, 100 Mbps Ethernet. |
+| Pi 3B+ | Same image as the Pi 3 | No | Not tested. 2.4 and 5 GHz built-in Wi-Fi. |
+| Pi 3A+, Zero 2 W | Same image as the Pi 3 | No | Not tested. No Ethernet port: set up over Wi-Fi. |
+| Pi 2 v1.2 | Same image as the Pi 3 | No | Not tested. No built-in Wi-Fi: needs a USB adapter to broadcast. |
+
+Without a USB Wi-Fi adapter, the one built-in radio both joins the hotel's Wi-Fi and
+broadcasts yours, on the same channel and at lower speed. All routers use
+`192.168.8.1`, so connect a computer to only one of them at a time.
+
+**Tested on a Pi 3 Model B Rev 1.2** (1.0.9 test image, 2026-12-01), with a Netgear A8000
+broadcasting on 5 GHz:
+- **Start:** first-run password, Ethernet and Repeater worked; no low-voltage reports, about 51 °C, about 60 MB of RAM in use.
+- **Speed:** Internet through the built-in 2.4 GHz Wi-Fi about 30 Mbps, with the processor mostly idle (link rate 65–72 Mbps). Ethernet about 88 Mbps.
+- **Updates:** the upgrade check accepted the Pi 3 image and refused the Pi 4 image.
+- **Not tested:** devices on its Wi-Fi, VPN speed, ad blocking and banIP, a restart, and a real update.
+
 ## Flash it
 
-Image: `output/openwrt-25.12.6-roam-bcm27xx-bcm2711-rpi-4-squashfs-factory.img.gz`
+Image: `roam-<version>-rpi4-factory.img.gz` or `roam-<version>-rpi3-factory.img.gz` (built locally: `output/openwrt-*-roam-*-rpi-4-squashfs-factory.img.gz`, `...-rpi-3-...`)
 
 - **Raspberry Pi Imager:** Choose OS › Use custom › pick the `.img.gz` › choose the SD card › Write.
   (balenaEtcher works the same way.)
-- **Linux terminal:** `gunzip -c output/*rpi-4-squashfs-factory.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`
+- **Linux terminal:** `gunzip -c <image>.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress`
   Check `/dev/sdX` with `lsblk` first: this erases that disk.
 
 Use the **sysupgrade** image (same folder) to upgrade a Pi that already runs this firmware,
@@ -27,7 +49,7 @@ from Advanced Settings › System › Backup / Flash Firmware.
 
 1. Plug the USB wireless adapter in **before** powering on. The first boot takes about 1–2 minutes.
 2. Connect to the router:
-   - **Wi-Fi:** `Roam-XXXX` (the last 4 characters of the Pi's Ethernet MAC), password `roam-pi-setup`.
+   - **Wi-Fi:** `Roam-XXXX` (four random characters), password `roam-pi-setup`.
    - **Cable:** use the Ethernet port.
 3. Open **http://192.168.8.1**. The first page asks you to **choose the admin password** (also used for SSH as `root`), then signs you straight in.
    - **Strong passwords are required by default:** at least 14 characters; 3 of lower case, upper case, numbers and symbols (or 20+ characters); no runs like `aaaa` or `1234`; no common words like "password". A meter and checklist show progress, and **Suggest a strong password** fills in a random one (save it in a password manager).
@@ -45,7 +67,7 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 |---|---|
 | Dashboard | Internet source, Wi-Fi networks, client count, VPN and system status (refreshes live). |
 | Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (new address on every start) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. |
-| Wireless | **My Wi-Fi**, **Guest Wi-Fi** (guest is isolated) and **Smart devices Wi-Fi** (gadgets that can't reach your other devices, see [Smart-device network](#smart-device-network)): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random or Custom. **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
+| Wireless | **My Wi-Fi**, **Guest Wi-Fi** (guest is isolated) and **Smart devices Wi-Fi** (gadgets that can't reach your other devices, see [Smart-device network](#smart-device-network)): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random (the default on new installations) or Custom. **Wi-Fi identity:** new names and addresses for each trip, see [Wi-Fi identity](#wi-fi-identity). **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
 | Clients | Connected devices with name, IP, MAC and signal; block and unblock. |
 | VPN | Add a WireGuard configuration from any provider: drag the `.conf` file onto the WireGuard card or the import window, choose it, paste it, or type the values into a form. Everything is checked before it is saved (an OpenVPN `.ovpn` is recognised and sent to the OpenVPN page). On/off, handshake and traffic. The status updates by itself, and a message says when the VPN connected, did not connect (with the likely reason), or lost its connection. **UniFi Teleport** (experimental): paste an invite link from your UniFi gateway to use your home connection. **Kill switch.** OpenVPN is under Advanced. |
 | Network | **Encrypted DNS** (DNS-over-HTTPS): off, Cloudflare, Quad9, Mullvad (optionally with ad blocking), AdGuard, Google or a custom server. Also: router LAN address, DHCP range and lease time, plain custom DNS, DNS rebind protection. |
@@ -139,6 +161,15 @@ Turning the VPN off or removing it also turns the kill switch off, because other
 | VPN removed | Everything restored |
 
 The kill switch covers UniFi Teleport the same way.
+
+## Clock and VPN
+
+The Pi has no battery clock: after a start, its clock goes on from the last saved time. A WireGuard server ignores a client whose clock is behind that client's last connection, and time requests go through the VPN, so a router could stay without Internet after a restart (found on a Pi 3: 59 minutes behind, no answer from the server, connected 10 s after the clock was set). `/usr/libexec/roam/clock` prevents that:
+- **Saved time:** every 10 minutes, while the clock is known to be right.
+- **If a VPN is on and does not answer** (20 s after it starts, then every 10 minutes): the router asks the same servers the [sign-in check](#hotel-sign-in-pages) asks anyway, past the VPN, over HTTPS. The certificate proves the answer, so a network cannot forge the time, and the clock is only moved forward. (A forged future time would be worse than none: the VPN server would ignore the router until then.) The VPN is kept silent while an unproven time is tried.
+- **The kill switch stays on** and needs no exception. In the Pi image with Games and Plex, Raspberry Pi OS keeps and saves the time.
+
+**Tested:** on a Pi 3 one hour and 200 days behind (connected within 12 s), and a forged time refused; in a VM also with the kill switch on, without Internet, with an unreachable VPN server, with a clock that is ahead (left alone), and a complete start 7 months behind.
 
 ## UniFi Teleport (experimental)
 
@@ -328,6 +359,16 @@ On hotel, home and phone networks (Repeater, Ethernet in Internet mode, tetherin
 
 The MAC address is the only identifier left. Set it to Random or Custom under Internet › Repeater.
 
+## Wi-Fi identity
+
+Anyone nearby can record a network's name and address (BSSID), and public databases collect them by location. So a new installation (or a factory reset) starts with:
+- **A random name,** `Roam-XXXX`. It no longer contains part of the Pi's hardware address.
+- **A random broadcast address,** new each time Wi-Fi starts. Addresses are marked as locally assigned, as phones' private addresses are.
+
+An update keeps the settings of an installed router. **Wireless › Wi-Fi identity › New identity** changes both for a trip: an ordinary-looking name (such as `MapleRidge42`, which you can edit) and new random addresses. By default it waits until the router next starts, so the new name is never seen at the place you are leaving; it can also change at once (the radios are off while it does, so old and new are never on the air together). Passwords stay the same; devices join the new name once. Smart devices Wi-Fi is left out unless ticked, since each gadget has to be set up again.
+
+**Limits:** the address towards hotel networks is a separate setting (Internet › Repeater). The devices you carry, the radio's capabilities and signal, and a name you keep using can still be recognised.
+
 The hostname itself can't be blank: Linux needs one, and OpenWrt replaces a blank name with "OpenWrt". It stays on the router unless you allow sending it.
 
 ## How it was tested
@@ -342,7 +383,7 @@ The hostname itself can't be blank: Linux needs one, and OpenWrt replaces a blan
 - **Admin password:** set, then a wrong password was rejected and the new one logged in.
 - **Other pages:** Dashboard, Clients, Network and VPN all rendered, and the mobile layout works.
 - **Pi image:** checked to contain all drivers, firmware and interface files.
-- **Not tested on real hardware:** the real Pi 4 and the Panda adapter.
+- **Real hardware:** this list is the first version's VM testing. For tests on real boards see [Supported boards](#supported-boards), [USB Wi-Fi adapters](#usb-wi-fi-adapters) and the [Roam host](#roam-host-router--games--plex-on-raspberry-pi-os) section.
 
 ## Updates
 
@@ -384,6 +425,7 @@ Routers update only from **this project's GitHub releases**, never straight from
 
 ```
 ./build.sh            # Raspberry Pi 4 image  -> output/
+./build.sh rpi3       # Raspberry Pi 3 image (also 3A+/3B+/Zero 2 W/Pi 2 v1.2)
 ./build.sh x86test    # x86 VM test image with simulated radios (+ a fake "HotelWiFi")
 ./build.sh release    # everything for a GitHub release -> output/release/ (see RELEASING.md)
 ```

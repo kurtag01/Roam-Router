@@ -50,8 +50,9 @@ else
 fi
 [ -n "$ap" ] || exit 0
 
-suffix=$(tr -d ':\n' < /sys/class/net/eth0/address 2>/dev/null | tail -c 4 | tr 'a-f' 'A-F')
-[ -n "$suffix" ] || suffix=$(head -c 2 /dev/urandom | hexdump -e '2/1 "%02X"')
+# A random name, and (below) random broadcast addresses: nothing on the air comes from the
+# hardware, so the router cannot be recognised by them from place to place.
+suffix=$(head -c 2 /dev/urandom | hexdump -e '2/1 "%02X"')
 ssid="Roam-$suffix"
 
 for r in $ap $sta; do
@@ -82,6 +83,7 @@ set wireless.ap.network='lan'
 set wireless.ap.ssid='$ssid'
 set wireless.ap.encryption='psk2'
 set wireless.ap.key='roam-pi-setup'
+set wireless.ap.macaddr='random'
 set wireless.ap.disabled='0'
 
 set wireless.guest=wifi-iface
@@ -92,6 +94,7 @@ set wireless.guest.ssid='$ssid-Guest'
 set wireless.guest.encryption='psk2'
 set wireless.guest.key='roam-guest-setup'
 set wireless.guest.isolate='1'
+set wireless.guest.macaddr='random'
 set wireless.guest.disabled='1'
 
 set wireless.iot=wifi-iface
@@ -101,6 +104,7 @@ set wireless.iot.network='iot'
 set wireless.iot.ssid='$ssid-Devices'
 set wireless.iot.encryption='psk2'
 set wireless.iot.key='roam-devices-setup'
+set wireless.iot.macaddr='random'
 set wireless.iot.disabled='1'
 
 set wireless.wwan=wifi-iface
