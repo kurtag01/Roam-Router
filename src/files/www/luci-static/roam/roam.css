@@ -366,3 +366,7 @@ body.roam-blank { background: radial-gradient(1200px 600px at 20% -10%, #134e4a 
 /* Updates page */
 .roam-update-new { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--roam-accent-soft); }
 .roam-update-new strong { font-size: 15px; }
+.roam-isp-note { margin-top: 10px; }
+.roam-ico.roam-badge, .roam-ico.roam-badge.off { background: hsl(var(--roam-hue), 45%, 36%); color: #fff; font-size: 19px; font-weight: 700; line-height: 1; }
+.roam-ico.roam-badge.roam-logo, .roam-ico.roam-badge.roam-logo.off { background: #fff; border: 1px solid var(--roam-line); }
+.roam-badge img { display: block; max-width: 28px; max-height: 28px; object-fit: contain; }

@@ -6,11 +6,15 @@
 'require fs';
 'require roam.common as rc';
 'require roam.vpnstate as vs';
+'require roam.company as company';
+'require rpc';
 
 /* WireGuard client: import a provider's .conf file, switch it on/off, show status.
    UniFi Teleport (experimental): connect to a home UniFi gateway with an invite link
    (/lib/netifd/proto/teleport.sh). One VPN is in use at a time; the kill switch covers
    both. Everything else (OpenVPN, WireGuard server, policy routing) is under Advanced. */
+
+const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ] });
 
 const IFACE = 'wgclient', PEER = 'wgclient_peer', TP = 'teleport';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -138,6 +142,10 @@ return view.extend({
 		uci.set('network', PEER, 'allowed_ips', split);
 		uci.set('network', PEER, 'route_allowed_ips', '1');
 		uci.set('network', PEER, 'persistent_keepalive', p.persistentkeepalive || '25');
+
+		/* Another file can be another company's: not the earlier choice. */
+		const who = company.fromFile(text);
+		if (who) uci.set('roam', 'main', 'vpn_company', who); else uci.unset('roam', 'main', 'vpn_company');
 
 		attachZone(IFACE);
 		if (enabled(TP)) {
@@ -480,6 +488,7 @@ return view.extend({
 		return rc.card({ icon: 'shield', title: 'WireGuard', off: !live,
 			pill: !enabled ? 'Off' : (live ? 'Protected' : (failed ? 'Not connected' : 'Connecting')), pillClass: !enabled ? '' : (live ? 'ok' : (failed ? 'bad' : 'warn')),
 			body: [ rc.kv([
+				[ 'Company', (company.vpn() || {}).name || 'Not known' ],
 				[ 'Server', (uci.get('network', PEER, 'endpoint_host') || '') + ':' + (uci.get('network', PEER, 'endpoint_port') || '') ],
 				[ 'Tunnel address', L.toArray(sec.addresses).join(', ') ],
 				[ 'Last handshake', age != null ? (age < 60 ? age + ' s ago' : rc.duration(age) + ' ago') : (enabled ? 'none yet' : null) ],
@@ -493,11 +502,31 @@ return view.extend({
 				E('button', { 'class': 'btn ' + (enabled ? 'cbi-button' : 'cbi-button-action'), 'click': ui.createHandlerFn(this, () => this.toggle(IFACE, !enabled)) },
 					[ enabled ? 'Turn off' : 'Turn on' ]),
 				E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, 'importModal') }, [ 'Change configuration' ]),
+				E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, 'companyModal') }, [ 'VPN company…' ]),
 				E('button', { 'class': 'btn cbi-button-negative', 'click': ui.createHandlerFn(this, () => {
 					if (!confirm('Remove the WireGuard configuration?')) return;
 					return this.removeVpn(IFACE, [ PEER ]);
 				}) }, [ 'Remove' ])
 			] });
+	},
+
+	/* Whose VPN it is: only for the name and badge shown. */
+	companyModal() {
+		const guess = company.guessVpn();
+		const sel = E('select', {}, [ E('option', { 'value': '' }, [ 'Automatic' + (guess ? ' (' + guess[1] + ')' : ' (not recognized)') ]) ]
+			.concat(company.vpns.map((v) => E('option', { 'value': v[0] }, [ v[1] ]))));
+		sel.value = uci.get('roam', 'main', 'vpn_company') || '';
+		ui.showModal('VPN company', [
+			E('p', {}, [ 'Shown on the Dashboard and the Internet page. It does not change the connection.' ]),
+			E('p', {}, [ sel ]),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ',
+				E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, () => {
+					if (sel.value) uci.set('roam', 'main', 'vpn_company', sel.value); else uci.unset('roam', 'main', 'vpn_company');
+					return uci.save().then(() => callUciCommit('roam')).then(() => ui.hideModal());
+				}) }, [ 'Save' ])
+			])
+		]);
 	},
 
 	/* Show a card's new state. Its buttons stay in place unless they changed, so that a

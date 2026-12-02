@@ -45,11 +45,11 @@ return baseclass.extend({
 		return svg;
 	},
 
-	/* card({icon, title, pill, pillClass, off, body:[], actions:[]}) */
+	/* card({icon | badge (a node), title, pill, pillClass, off, body:[], actions:[]}) */
 	card(o) {
 		return E('div', { 'class': 'roam-card' + (o.cls ? ' ' + o.cls : '') }, [
 			E('div', { 'class': 'roam-card-head' }, [
-				E('div', { 'class': 'roam-ico' + (o.off ? ' off' : '') }, [ this.icon(o.icon) ]),
+				o.badge || E('div', { 'class': 'roam-ico' + (o.off ? ' off' : '') }, [ this.icon(o.icon) ]),
 				E('h3', {}, [ o.title ]),
 				o.pill ? E('span', { 'class': 'roam-pill ' + (o.pillClass || '') }, [ o.pill ]) : ''
 			]),

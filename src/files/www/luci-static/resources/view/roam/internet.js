@@ -5,6 +5,7 @@
 'require ui';
 'require poll';
 'require roam.common as rc';
+'require roam.isp as isp';
 
 /* Internet sources: Ethernet port (LAN or WAN), Repeater (Wi-Fi client "wwan"),
    USB tethering. Also manages the MAC address of the repeater (client) radio. */
@@ -36,8 +37,76 @@ return view.extend({
 			network.getNetworks(),
 			network.getWifiNetworks(),
 			network.getHostHints(),
-			network.getWifiDevices()
+			network.getWifiDevices(),
+			isp.get()
 		]);
+	},
+
+	/* ---------------- Internet provider ----------------
+	   Who the Internet sees: the provider here, or the VPN's once it is connected.
+	   /usr/libexec/roam/isp */
+	ispState(i) {
+		const vpn = isp.vpn(i);
+		const s = { off: true, pill: '', pillClass: '', info: [], note: '' };
+		switch (i ? i.state : '') {
+		case 'online':
+			s.off = false;
+			s.pill = vpn ? 'VPN' : 'Direct'; s.pillClass = vpn ? 'ok' : '';
+			s.info = [
+				[ vpn ? 'VPN' : 'Provider', isp.who(i, true) ],
+				[ 'Public IP', E('span', { 'class': 'roam-mono' }, [ i.ip ]) ],
+				[ 'Country', i.country ? isp.country(i.country) : null ],
+				[ 'Network', (i.provider ? i.provider + (i.asn ? ', ' : '') : '') + (i.asn ? 'AS' + i.asn : '') ],
+				[ 'Connected', vpn ? 'Through ' + vpn : 'Directly, without a VPN' ]
+			];
+			s.note = vpn ? 'Websites see this address instead of yours. VPN companies often rent their servers, so another company\'s name can appear here.'
+				: 'Websites see this address.';
+			break;
+		case 'checking':
+			s.pill = 'Checking'; s.pillClass = 'warn';
+			s.note = 'Asking how the Internet sees this router…';
+			break;
+		case 'vpn':
+			s.pill = 'VPN connecting'; s.pillClass = 'warn';
+			s.note = (vpn || 'The VPN') + ' is not connected yet. The provider is shown when it is.';
+			break;
+		case 'portal':
+			s.pill = 'Sign-in needed'; s.pillClass = 'warn';
+			s.note = 'This network wants you to sign in first.';
+			break;
+		case 'failed':
+			s.pill = 'Unknown'; s.pillClass = 'warn';
+			s.note = 'The lookup did not work. It is tried again every 15 seconds.';
+			break;
+		case 'offline':
+			s.pill = 'Offline';
+			s.note = 'Not connected to the Internet.';
+			break;
+		default:
+			s.pill = 'Unknown';
+			s.note = 'The router did not answer. If it was just updated, sign in again.';
+		}
+		return s;
+	},
+
+	ispCard(i) {
+		const st = this.ispState(i);
+		return rc.card({ icon: 'globe', badge: isp.badge(i), title: 'Internet provider', off: st.off, pill: st.pill, pillClass: st.pillClass,
+			body: [
+				E('div', { 'class': 'roam-live' }, [ rc.kv(st.info) ]),
+				E('p', { 'class': 'roam-muted roam-small roam-isp-note' }, [ st.note ])
+			],
+			actions: [ E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, () => isp.get('refresh').then((r) => this.updateIsp(r))) }, [ 'Check again' ]) ] });
+	},
+
+	updateIsp(i) {
+		const st = this.ispState(i);
+		/* Another badge only if the company changed (a logo would flicker). */
+		const ico = this.ispNode.querySelector('.roam-ico'), b = isp.badge(i);
+		if ((ico.getAttribute('data-company') || '') != ((b && b.getAttribute('data-company')) || ''))
+			ico.replaceWith(b || E('div', { 'class': 'roam-ico off' }, [ rc.icon('globe') ]));
+		this.updateCard(this.ispNode, st);
+		this.ispNode.querySelector('.roam-isp-note').textContent = st.note;
 	},
 
 	/* ---------------- Ethernet ---------------- */
@@ -317,9 +386,10 @@ return view.extend({
 
 		const rep = this.repeaterCard(nets, wifis, hints), eth = this.ethernetCard(nets);
 		let tether = this.tetherCard(nets);
+		this.ispNode = this.ispCard(data[5]);
 		const view = E('div', {}, [
 			E('p', { 'class': 'roam-intro' }, [ 'Choose how this router gets online. Ethernet (WAN), USB tethering and the repeater can all be active; the first one that works is used.' ]),
-			E('div', { 'class': 'roam-grid' }, [ rep, eth, tether ])
+			E('div', { 'class': 'roam-grid' }, [ this.ispNode, rep, eth, tether ])
 		]);
 
 		/* Keep the connection status current (joining a network takes a while). */
@@ -330,6 +400,8 @@ return view.extend({
 			tether.replaceWith(t);
 			tether = t;
 		}).catch(() => null), 3);
+
+		poll.add(() => isp.get().then((i) => this.updateIsp(i)), 3);
 
 		return view;
 	},

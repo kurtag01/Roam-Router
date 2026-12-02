@@ -9,6 +9,7 @@
 'require roam.common as rc';
 'require roam.apps as apps';
 'require roam.vpnstate as vs';
+'require roam.isp as isp';
 
 const callSystemInfo = rpc.declare({ object: 'system', method: 'info' });
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
@@ -30,7 +31,8 @@ return view.extend({
 			L.resolveDefault(callBoard(), {}),
 			L.resolveDefault(callLeases(), {}),
 			uci.load([ 'wireless', 'system', 'network', 'roam' ]),
-			vs.status()
+			vs.status(),
+			isp.get()
 		]).then((r) => {
 			const wifis = r[1];
 			return Promise.all([
@@ -44,7 +46,7 @@ return view.extend({
 	},
 
 	renderCards(data) {
-		const nets = data[0], wifis = data[1], wans = data[2], info = data[3], board = data[4], leases = data[5], vpn = data[7], assoc = data[8], portal = data[9] || {};
+		const nets = data[0], wifis = data[1], wans = data[2], info = data[3], board = data[4], leases = data[5], vpn = data[7], provider = data[8], assoc = data[9], portal = data[10] || {};
 		const byName = {};
 		nets.forEach((n) => byName[n.getName()] = n);
 
@@ -60,16 +62,15 @@ return view.extend({
 			}
 			const signin = this.portalBox(portal);
 			const blocked = portal.state == 'portal' || portal.state == 'offline' || portal.signin_ip;
-			inet = rc.card({ icon: 'globe', title: 'Internet', pill: portal.signin_ip ? 'Signing in' : portal.state == 'portal' ? 'Sign-in needed' : portal.state == 'offline' ? 'No Internet' : 'Connected',
+			inet = rc.card({ icon: 'globe', badge: isp.badge(provider), title: 'Internet', pill: portal.signin_ip ? 'Signing in' : portal.state == 'portal' ? 'Sign-in needed' : portal.state == 'offline' ? 'No Internet' : 'Connected',
 				pillClass: blocked ? 'warn' : 'ok', body: [
 				E('div', { 'class': 'roam-big', 'style': 'margin-bottom:10px' }, [ via ]),
 				signin,
-				rc.kv([
-					[ 'IP address', wan.getIPAddr() ],
+				rc.kv(isp.rows(provider).concat([
+					[ 'Local IP', wan.getIPAddr() ],
 					[ 'Gateway', wan.getGatewayAddr() ],
-					[ 'DNS', (wan.getDNSAddrs() || []).join(', ') ],
-					[ 'Connected for', wan.getUptime() ? rc.duration(wan.getUptime()) : null ]
-				])
+					[ 'DNS', (wan.getDNSAddrs() || []).join(', ') ]
+				]))
 			], actions: [ E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/roam/internet') }, [ 'Manage' ]) ] });
 		} else {
 			inet = rc.card({ icon: 'globe', off: true, title: 'Internet', pill: 'Not connected', pillClass: 'bad', body: [

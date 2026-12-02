@@ -66,7 +66,7 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 | Page | What it does |
 |---|---|
 | Dashboard | Internet source, Wi-Fi networks, client count, VPN and system status (refreshes live). |
-| Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (new address on every start) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. |
+| Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (new address on every start) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. **Internet provider:** the provider's name, public IP and country as the Internet sees them, changing to the VPN's when it connects (see [Internet provider](#internet-provider)). |
 | Wireless | **My Wi-Fi**, **Guest Wi-Fi** (guest is isolated) and **Smart devices Wi-Fi** (gadgets that can't reach your other devices, see [Smart-device network](#smart-device-network)): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random (the default on new installations) or Custom. **Wi-Fi identity:** new names and addresses for each trip, see [Wi-Fi identity](#wi-fi-identity). **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
 | Clients | Connected devices with name, IP, MAC and signal; block and unblock. |
 | VPN | Add a WireGuard configuration from any provider: drag the `.conf` file onto the WireGuard card or the import window, choose it, paste it, or type the values into a form. Everything is checked before it is saved (an OpenVPN `.ovpn` is recognised and sent to the OpenVPN page). On/off, handshake and traffic. The status updates by itself, and a message says when the VPN connected, did not connect (with the likely reason), or lost its connection. **UniFi Teleport** (experimental): paste an invite link from your UniFi gateway to use your home connection. **Kill switch.** OpenVPN is under Advanced. |
@@ -358,6 +358,16 @@ On hotel, home and phone networks (Repeater, Ethernet in Internet mode, tetherin
 - **Generic time servers:** uses `pool.ntp.org`, not `openwrt.pool.ntp.org`.
 
 The MAC address is the only identifier left. Set it to Random or Custom under Internet › Repeater.
+
+## Internet provider
+
+The Dashboard and the Internet page show who the Internet sees: your provider, or the VPN's exit once the VPN is connected. `/usr/libexec/roam/isp` asks only while one of them is open (when the way out changes, and every 5 minutes):
+- **Public address and country:** Cloudflare (`www.cloudflare.com`), over HTTPS.
+- **Provider's name:** Team Cymru's DNS directory of networks, asked for the surrounding `/24` and not for the address itself. DNS answers are not authenticated, so a hostile network could change the name, but not the address.
+
+The request is tied to the interface the traffic really takes, and an answer that arrives after that changed is dropped. Nothing is asked while a VPN is on but not answering. IPv4 only.
+
+**Company and badge:** VPN companies often rent servers, so the network's name can be a hosting company's. The VPN company is recognized from the WireGuard configuration where that is certain (the server's domain, Proton's address range or file comments); otherwise choose it under VPN › WireGuard › VPN company. It is shown with the first letter of its name. No logos come with Roam: to use one, put `<id>.svg` or `<id>.png` into `/etc/roam/logos` (ids: `resources/roam/company.js`; kept across updates).
 
 ## Wi-Fi identity
 

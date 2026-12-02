@@ -108,6 +108,9 @@
     "/usr/libexec/roam/identity": [
      "exec"
     ],
+    "/usr/libexec/roam/isp": [
+     "exec"
+    ],
     "/usr/libexec/roam/doh-set": [
      "exec"
     ],

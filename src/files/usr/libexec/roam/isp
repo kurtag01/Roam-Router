@@ -1,0 +1,105 @@
+#!/bin/sh
+# Internet provider and public address, as the Internet sees them now (Internet page, Dashboard).
+#
+#   isp status    JSON, at once; starts a lookup in the background if the way to the
+#                 Internet changed or the answer is old
+#   isp refresh   the same, with a new lookup
+#
+#   state: online | checking | vpn (a VPN that does not answer yet) | portal (hotel sign-in)
+#          | offline | failed        via: "" (direct), wgclient or teleport
+#
+# The address comes from Cloudflare, over HTTPS; the provider's name from Team Cymru's DNS
+# directory of networks (asked for the surrounding /24, not for the address itself). Only
+# asked while somebody looks at a page. The request is tied to the interface the router's
+# traffic really takes, so the answer cannot be about another way out.
+
+HOST=www.cloudflare.com
+CACHE=/var/run/roam-isp.json     # {"key":...,"time":...,...}
+LOCK=/var/run/roam-isp.lock
+MAXAGE=300
+
+up() { cut -d. -f1 /proc/uptime; }
+get() { jsonfilter -i $CACHE -e "@.$1" 2>/dev/null; }
+clean() { tr -cd 'A-Za-z0-9 .,&()/+_:-' | cut -c1-80; }
+
+way() {   # the way out: VIA, DEV, KEY; STATE if nothing can be asked now
+	local r hs now
+	STATE=""; VIA=""; KEY=""
+	r=$(ip -4 route get 1.1.1.1 2>/dev/null | head -1)
+	DEV=$(echo "$r" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+	KEY="$DEV $(echo "$r" | sed -n 's/.* src \([^ ]*\).*/\1/p')"
+	case "$DEV" in
+		'') STATE=offline ;;
+		wgclient)
+			VIA=wgclient; now=$(date +%s)
+			hs=$(wg show wgclient latest-handshakes 2>/dev/null | awk '{ print $2; exit }')
+			[ "${hs:-0}" != 0 ] && [ $((now - hs)) -le 180 ] || STATE=vpn
+			KEY="$KEY $(wg show wgclient endpoints 2>/dev/null | awk '{ print $2; exit }')" ;;
+		teleport)
+			VIA=teleport
+			grep -q '"state":"connected"' /var/run/teleport.json 2>/dev/null || STATE=vpn ;;
+		*)
+			[ "$(jsonfilter -i /var/run/roam-portal.json -e '@.state' 2>/dev/null)" = portal ] && STATE=portal ;;
+	esac
+}
+
+# Logos the owner put into /etc/roam/logos (none come with Roam).
+logos() { ls /etc/roam/logos 2>/dev/null | grep -E '^[a-z0-9-]+\.(svg|png)$' | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//'; }
+
+txt() { nslookup -type=txt "$1" 2>/dev/null | sed -n 's/.*text = "\(.*\)"$/\1/p' | head -1; }
+
+lookup() {
+	local key trace ip loc asn name state=failed
+	way; [ -z "$STATE" ] || return 0
+	key=$KEY
+	trace=$(curl -s4 -m 8 --interface "$DEV" "https://$HOST/cdn-cgi/trace")
+	ip=$(echo "$trace" | sed -n 's/^ip=\([0-9.]*\)$/\1/p' | head -1)
+	loc=$(echo "$trace" | sed -n 's/^loc=\([A-Z][A-Z]\)$/\1/p' | head -1)
+	if [ -n "$ip" ]; then
+		state=online
+		asn=$(txt "$(echo "$ip" | awk -F. '{ print "0." $3 "." $2 "." $1 }').origin.asn.cymru.com" | sed 's/[^0-9].*//')
+		# "7922 | US | arin | 1997-02-14 | COMCAST-7922 - Comcast Cable Communications, LLC, US"
+		[ -n "$asn" ] && name=$(txt "AS$asn.asn.cymru.com" | awk -F' [|] ' '{ print $5 }' | sed 's/, [A-Z][A-Z]$//; s/^[^ ]* - //' | clean)
+	fi
+	way   # the way out may have changed meanwhile (VPN connected): not this answer then
+	[ "$KEY" = "$key" ] || return 0
+	printf '{"key":"%s","time":%s,"state":"%s","via":"%s","ip":"%s","country":"%s","asn":"%s","provider":"%s"}\n' \
+		"$key" "$(up)" "$state" "$VIA" "$ip" "$loc" "$asn" "$name" > $CACHE.tmp && mv $CACHE.tmp $CACHE
+}
+
+start() {
+	[ -n "$(find $LOCK -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir $LOCK 2>/dev/null
+	mkdir $LOCK 2>/dev/null || return 0
+	( lookup; rmdir $LOCK 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+}
+
+status() {
+	local age fresh=0 st
+	way
+	if [ -n "$STATE" ]; then
+		printf '{"state":"%s","via":"%s"}\n' "$STATE" "$VIA"
+		return
+	fi
+	if [ "$1" != refresh ] && [ "$(get key)" = "$KEY" ]; then
+		age=$(( $(up) - $(get time) )); st=$(get state)
+		fresh=1
+		# A failure is tried again after 15 s; an answer is shown while it is renewed.
+		if [ "$st" = failed ]; then [ $age -gt 15 ] && start
+		elif [ $age -gt $MAXAGE ]; then start; fi
+	else
+		[ "$1" = refresh ] && rm -f $CACHE
+		start
+	fi
+	if [ $fresh = 1 ]; then
+		printf '{"state":"%s","via":"%s","ip":"%s","country":"%s","asn":"%s","provider":"%s","age":%s,"logos":[%s]}\n' \
+			"$st" "$VIA" "$(get ip)" "$(get country)" "$(get asn)" "$(get provider)" "$age" "$(logos)"
+	else
+		printf '{"state":"checking","via":"%s"}\n' "$VIA"
+	fi
+}
+
+case "$1" in
+	status) status ;;
+	refresh) status refresh ;;
+	*) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
