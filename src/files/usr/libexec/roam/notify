@@ -65,7 +65,10 @@ ntfy_send() {   # ntfy_send <title> <message> <priority> <tags>
 	return 0
 }
 
-valid_email() { echo "$1" | grep -qE '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; }
+# (grep checks line by line: a value with a line break must be refused first, or only its
+# first line would be checked and the rest would reach the msmtp configuration.)
+valid_email() { case "$1" in *'
+'*) return 1 ;; esac; echo "$1" | grep -qE '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; }
 
 email_send() {   # email_send <title> <message>
 	local hostn port sec user pass from to rcpts r conf=$D/msmtprc pw=$D/smtp-pass

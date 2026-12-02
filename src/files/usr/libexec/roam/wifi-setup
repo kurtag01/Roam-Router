@@ -122,6 +122,26 @@ set roam.main.sta_radio='$sta'
 commit roam
 EOF
 
+# Never broadcast with the setup password (the same on every Roam router, and published).
+# With an Ethernet port, Wi-Fi stays off until the owner sets it up (connected by cable).
+# Without one (Pi Zero 2 W, 3A+) Wi-Fi is the only way in: it starts with a password unique
+# to this router, written to roam-wifi.txt on the SD card's boot partition (readable on any
+# computer). The Dashboard asks for the owner's own password while that one is in use.
+if [ -e /sys/class/net/eth0 ]; then
+	uci set wireless.ap.disabled='1'
+	uci commit wireless
+else
+	key=$(head -c 32 /dev/urandom | md5sum | cut -c1-16)
+	uci set wireless.ap.key="$key"
+	uci commit wireless
+	uci set roam.main.wifi_setup_key="$key"
+	uci commit roam
+	grep -q ' /boot ' /proc/mounts || { mkdir -p /boot; mount -t vfat -o rw,noatime /dev/mmcblk0p1 /boot 2>/dev/null; }
+	printf 'Roam router: first start\r\n\r\nWi-Fi name:     %s\r\nWi-Fi password: %s\r\n\r\nConnect to it, open http://192.168.8.1 and choose your own admin password\r\nand Wi-Fi password. This password is unique to this router.\r\n' "$ssid" "$key" > /boot/roam-wifi.txt &&
+		sync || logger -t roam "could not write roam-wifi.txt to the boot partition"
+	unset key
+fi
+
 logger -t roam "Wi-Fi set up: access point on $ap ($ssid), uplink radio $sta"
 /sbin/wifi reload
 exit 0

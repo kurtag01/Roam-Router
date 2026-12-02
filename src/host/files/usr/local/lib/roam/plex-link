@@ -1,0 +1,37 @@
+#!/bin/bash
+# Link Plex to the owner's Plex account, asked for by the router's Apps page: it writes the
+# claim code (from plex.tv/claim, valid 4 minutes) to /etc/roam-plex-request inside the
+# router. Starts Plex, claims it from this host, and keeps it running only if that worked.
+# Result for the Apps page: /etc/roam-plex-status inside the router.
+A=/opt/roam-apps; ENV=$A/.env
+R=/var/lib/lxc/roam/rootfs/etc; REQ=$R/roam-plex-request
+PLEX=http://127.0.0.1:32400
+
+code=$(head -c 200 "$REQ" 2>/dev/null | tr -d ' \t\r\n'); rm -f "$REQ"
+status() { printf '{"state":"%s","error":"%s","time":%s}\n' "$1" "${2:-}" "$(date +%s)" > "$R/roam-plex-status"; }
+undo() {   # undo <message>: back to stopped
+	(cd $A && docker compose rm -sf plex) >/dev/null 2>&1
+	/usr/local/lib/roam/plex-gate >/dev/null 2>&1
+	status failed "$1"; logger -t roam "Plex link failed: $1"; exit 0
+}
+claimed() { curl -s -m 5 "$PLEX/identity" 2>/dev/null | grep -q 'claimed="1"'; }
+
+# The router is trusted, but check the code as a whole value anyway (it goes into a URL).
+[[ $code =~ ^claim-[A-Za-z0-9_-]{10,64}$ ]] || { status failed 'That is not a claim code. It starts with claim- and comes from plex.tv/claim.'; exit 0; }
+[[ -f $ENV ]] || { status failed 'The apps are not installed on this Pi.'; exit 0; }
+status linking
+grep -q '^COMPOSE_PROFILES=' "$ENV" && sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=plex/' "$ENV" || echo 'COMPOSE_PROFILES=plex' >> "$ENV"
+(cd $A && docker compose up -d plex) >/dev/null 2>&1 || undo 'Plex could not be started on the Pi.'
+
+# Plex prepares its database on the first start: wait until it answers (up to 3 minutes).
+for _ in $(seq 1 90); do curl -s -m 3 -o /dev/null "$PLEX/identity" && break; sleep 2; done
+curl -s -m 3 -o /dev/null "$PLEX/identity" || undo 'Plex did not start on the Pi. Try again in a few minutes.'
+if ! claimed; then
+	curl -s -m 30 -X POST -o /dev/null "$PLEX/myplex/claim?token=$code" ||
+		undo 'Plex did not accept the code. Codes expire after 4 minutes: get a new one at plex.tv/claim.'
+	for _ in $(seq 1 15); do claimed && break; sleep 2; done
+fi
+claimed || undo 'Plex did not accept the code. Codes expire after 4 minutes: get a new one at plex.tv/claim.'
+status linked
+logger -t roam "Plex linked to a Plex account and started"
+exit 0

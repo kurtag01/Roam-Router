@@ -158,6 +158,7 @@ ks_on() {
 	host=$(uci -q get network.$PEER.endpoint_host)
 	old=$(uci -q get roam.main.ks_dns_rule)
 	[ -n "$old" ] && uci -q del_list dhcp.@dnsmasq[0].server="$old" && uci -q delete roam.main.ks_dns_rule
+	case "$host" in *[!A-Za-z0-9.:-]*) host= ;; esac   # a host name only (it goes into dnsmasq's configuration)
 	if [ -n "$host" ] && ! echo "$host" | grep -qE '^[0-9.]+$|:'; then
 		rule="/$host/$BOOT_DNS"
 		uci -q del_list dhcp.@dnsmasq[0].server="$rule"

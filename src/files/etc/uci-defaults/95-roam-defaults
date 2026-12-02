@@ -43,6 +43,17 @@ uci -q get network.wan >/dev/null || {
 	uci set network.wan6.disabled='1'
 }
 
+# Pi 5 with a 2.5G Ethernet HAT: that port (eth1, its driver loads after the built-in
+# port's) is the Internet port, the built-in port stays LAN, iPhone tethering moves to eth2.
+if grep -q 'raspberrypi,5' /proc/device-tree/compatible 2>/dev/null && [ ! -e /etc/roam-pi5-ports ] &&
+   [ "$(basename "$(readlink /sys/class/net/eth1/device/driver 2>/dev/null)")" = r8169 ]; then
+	uci set network.wan.device='eth1'
+	uci set network.wan.disabled='0'
+	uci set network.wan6.disabled='0'
+	touch /etc/roam-pi5-ports
+	PI5_PORTS=1
+fi
+
 # Repeater uplink (Wi-Fi client); the wifi-iface is created by roam-wifi.
 uci -q get network.wwan >/dev/null || {
 	uci set network.wwan=interface
@@ -58,6 +69,8 @@ uci -q get network.tether >/dev/null || {
 	uci set network.tether_ios.proto='dhcp'
 	uci set network.tether_ios.device='eth1'
 }
+[ -n "$PI5_PORTS" ] && uci set network.tether_ios.device='eth2'
+
 
 # Guest network (its Wi-Fi is off until enabled in the UI).
 uci -q get network.guest >/dev/null || {

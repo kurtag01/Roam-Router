@@ -338,7 +338,11 @@ return view.extend({
 
 	render(data) {
 		const radios = data[1], wifis = data[2];
+		const setup = uci.get('wireless', 'ap', 'disabled') == '1' && uci.get('wireless', 'ap', 'key') == 'roam-pi-setup';
 		return E('div', {}, [
+			setup ? E('div', { 'class': 'alert-message notice', 'role': 'status' }, [
+				E('strong', {}, [ 'Wi-Fi is off until you set it up' ]),
+				' Under My Wi-Fi: enter a network name and your own password (8 or more characters), tick Enabled and press Save.' ]) : '',
 			E('p', { 'class': 'roam-intro' }, [ 'The Wi-Fi networks this router broadcasts for your devices. To connect the router itself to a Wi-Fi network, use Internet › Repeater.' ]),
 			E('div', { 'class': 'roam-grid' }, [
 				this.ssidCard('ap', 'My Wi-Fi', 'wifi', wifis),

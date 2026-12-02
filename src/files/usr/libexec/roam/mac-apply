@@ -6,6 +6,8 @@
 
 sid="$1"; want="$2"
 case "$sid" in *[!A-Za-z0-9_]*|'') exit 1 ;; esac
+case "$want" in *'
+'*) exit 1 ;; esac
 case "$want" in ''|random) ;; *) echo "$want" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || exit 1 ;; esac
 
 (

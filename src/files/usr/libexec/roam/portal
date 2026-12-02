@@ -160,6 +160,8 @@ vpn_reconnect() {
 
 signin() {
 	local ip=$1 zone until
+	case "$ip" in *'
+'*) echo "Not an IPv4 address" >&2; return 1 ;; esac
 	echo "$ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || { echo "Not an IPv4 address: $ip" >&2; return 1; }
 	zone=$(zone_of "$ip")
 	[ -n "$zone" ] || { echo "$ip is not on this router's Wi-Fi or LAN." >&2; return 1; }

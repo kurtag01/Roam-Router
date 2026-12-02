@@ -164,8 +164,9 @@ return view.extend({
 
 		const setMode = (toWan) => {
 			const b = lanBridge();
-			let pl = b ? L.toArray(b.ports).filter((x) => x != 'eth0') : [];
-			if (!toWan) pl.push('eth0');
+			const port = uci.get('network', 'wan', 'device') || 'eth0';
+			let pl = b ? L.toArray(b.ports).filter((x) => x != port) : [];
+			if (!toWan) pl.push(port);
 			if (b) {
 				if (pl.length) uci.set('network', b['.name'], 'ports', pl);
 				else uci.unset('network', b['.name'], 'ports');
@@ -273,7 +274,7 @@ return view.extend({
 
 	ethernetState(nets) {
 		const br = lanBridge();
-		const isWan = (br ? L.toArray(br.ports) : []).indexOf('eth0') < 0 && uci.get('network', 'wan', 'disabled') != '1';
+		const isWan = (br ? L.toArray(br.ports) : []).indexOf(uci.get('network', 'wan', 'device') || 'eth0') < 0 && uci.get('network', 'wan', 'disabled') != '1';
 		const wan = nets.filter((n) => n.getName() == 'wan')[0];
 		const up = isWan && wan && wan.isUp();
 		return { isWan: isWan, off: !up,
@@ -334,7 +335,9 @@ return view.extend({
 		const sync = () => { keyRow.style.display = (enc.value == 'none' || enc.value == 'owe') ? 'none' : ''; };
 		enc.addEventListener('change', sync); sync();
 
-		ui.showModal(net ? 'Join "' + net.ssid + '"' : 'Join a hidden network', [
+		// The title is a list: LuCI inserts a plain-string title as HTML, and this name comes from
+		// a nearby network (anyone can broadcast markup as a Wi-Fi name).
+		ui.showModal([ net ? 'Join "' + net.ssid + '"' : 'Join a hidden network' ], [
 			net ? '' : E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, [ 'Network name (SSID)' ]), E('div', { 'class': 'cbi-value-field' }, [ ssid ]) ]),
 			E('div', { 'class': 'cbi-value', 'style': net ? 'display:none' : '' }, [ E('label', { 'class': 'cbi-value-title' }, [ 'Security' ]), E('div', { 'class': 'cbi-value-field' }, [ enc ]) ]),
 			net ? E('p', { 'class': 'roam-muted' }, [ 'Security: ' + net.label ]) : '',

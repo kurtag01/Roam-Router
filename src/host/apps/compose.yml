@@ -43,6 +43,9 @@ services:
       - "${HOST_IP}:80:8080"
 
   plex:
+    # Started only once linked to a Plex account (COMPOSE_PROFILES=plex, set by plex-gate /
+    # plex-link): an unlinked Plex server can be claimed by anyone who reaches it.
+    profiles: [ plex ]
     image: lscr.io/linuxserver/plex:1.43.5.11079-b3b13e506-ls334@sha256:31e4c2de666cd130bc389133b6c63af08912559d992370e52822f8f229185aef
     restart: unless-stopped
     # Host networking is what Plex expects; the host is only on the router's LAN.

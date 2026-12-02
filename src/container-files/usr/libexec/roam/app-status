@@ -1,7 +1,9 @@
 #!/bin/sh
 # Roam host apps: are they answering? Prints JSON for the Dashboard / Apps page:
-#   {"host":true,"games":true,"plex":false,"plex_claimed":false,"setup":"<first-start progress text>"}
+#   {"host":true,"games":true,"plex":false,"plex_claimed":false,"plex_off":true,"plex_link":"off","plex_error":"","setup":"..."}
 # plex_claimed: the Plex server is linked to a Plex account (see plex-claim).
+# plex_off: Plex is installed but stopped until it is linked (the host's plex-gate);
+# plex_link: progress of a link request (off|linking|linked|failed, plex_error).
 # The host writes /etc/roam-host-setup (inside this container) while it is still
 # installing the apps after the first boot, and removes it when done.
 
@@ -21,6 +23,10 @@ claimed=false; grep -q 'claimed="1"' $T/plexid 2>/dev/null && claimed=true
 [ "$games" = true ] || [ "$plex" = true ] && host=true
 rm -rf $T
 
+link=$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' /etc/roam-plex-status 2>/dev/null | head -n 1)
+perr=$(sed -n 's/.*"error":"\([^"\\]*\)".*/\1/p' /etc/roam-plex-status 2>/dev/null | head -n 1)
+off=false; [ "$plex" = false ] && case "$link" in off|failed) off=true ;; esac
 setup=""
 [ -s /etc/roam-host-setup ] && setup=$(head -n 1 /etc/roam-host-setup | tr -d '"\\\r')
-printf '{"host":%s,"games":%s,"plex":%s,"plex_claimed":%s,"setup":"%s"}\n' "$host" "$games" "$plex" "$claimed" "$setup"
+printf '{"host":%s,"games":%s,"plex":%s,"plex_claimed":%s,"plex_off":%s,"plex_link":"%s","plex_error":"%s","setup":"%s"}\n' \
+	"$host" "$games" "$plex" "$claimed" "$off" "${link:-unknown}" "$perr" "$setup"

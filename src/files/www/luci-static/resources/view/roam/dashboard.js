@@ -85,12 +85,19 @@ return view.extend({
 				E('span', { 'class': 'roam-muted roam-small' }, [ ({ guest: 'Guest · ', iot: 'Smart devices · ' }[w.getNetworkNames()[0]] || '') + (w.getActiveBSSID() || '') ]) ]),
 			E('span', { 'class': 'roam-pill ' + (w.isUp() ? 'ok' : 'warn') }, [ w.isUp() ? 'On' : 'Starting' ])
 		]));
-		const defKey = uci.get('wireless', 'ap', 'key') == 'roam-pi-setup';
+		const apKey = uci.get('wireless', 'ap', 'key') || '';
+		/* First start: Wi-Fi is off until the owner sets it up (never on with the setup password). */
+		const setup = uci.get('wireless', 'ap', 'disabled') == '1' && apKey == 'roam-pi-setup';
+		const defKey = !setup && apKey == 'roam-pi-setup';
+		const tmpKey = apKey != '' && apKey == uci.get('roam', 'main', 'wifi_setup_key');
 		const wifiCard = rc.card({ icon: 'wifi', title: 'Wi-Fi', off: !aps.length, pill: aps.length ? aps.length + ' network' + (aps.length > 1 ? 's' : '') : 'Off',
 			pillClass: aps.length ? 'ok' : 'warn', body: [
-				aps.length ? E('ul', { 'class': 'roam-list' }, apRows) : E('p', { 'class': 'roam-muted' }, [ 'No Wi-Fi network is being broadcast.' ]),
-				defKey ? E('div', { 'class': 'alert-message warning', 'style': 'margin:12px 0 0' }, [ 'The Wi-Fi password is still the default. Change it on the Wireless page.' ]) : ''
-			], actions: [ E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/roam/wireless') }, [ 'Manage' ]) ] });
+				setup ? E('p', { 'class': 'roam-muted' }, [ 'Wi-Fi is off until you set it up with your own name and password.' ]) : '',
+				aps.length ? E('ul', { 'class': 'roam-list' }, apRows) : (setup ? '' : E('p', { 'class': 'roam-muted' }, [ 'No Wi-Fi network is being broadcast.' ])),
+				defKey ? E('div', { 'class': 'alert-message warning', 'style': 'margin:12px 0 0' }, [ 'The Wi-Fi password is still the default. Change it on the Wireless page.' ]) : '',
+				tmpKey ? E('div', { 'class': 'alert-message warning', 'style': 'margin:12px 0 0' }, [ 'Wi-Fi still uses its first-start password (roam-wifi.txt on the SD card). Choose your own on the Wireless page.' ]) : ''
+			], actions: [ setup ? E('a', { 'class': 'btn cbi-button-action', 'href': L.url('admin/roam/wireless') }, [ 'Set up Wi-Fi' ])
+				: E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/roam/wireless') }, [ 'Manage' ]) ] });
 
 		/* ---- Clients ---- */
 		let wifiClients = 0;

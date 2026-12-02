@@ -1,0 +1,10 @@
+[Unit]
+Description=Roam: link Plex to the owner's Plex account and start it
+After=roam-apps.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/roam/plex-link
+# A request that fails must not re-trigger the path unit in a loop.
+ExecStopPost=/bin/rm -f /var/lib/lxc/roam/rootfs/etc/roam-plex-request
+TimeoutStartSec=6min

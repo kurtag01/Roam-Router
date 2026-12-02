@@ -38,6 +38,8 @@ return baseclass.extend({
 	/* Pill text/class for one app. st == null: not checked yet. */
 	pill(st, id) {
 		if (!st) return [ 'Checking…', '' ];
+		if (id == 'plex' && st.plex_link == 'linking') return [ 'Linking…', 'warn' ];
+		if (id == 'plex' && st.plex_off) return [ 'Off until linked', '' ];
 		if (id == 'plex' && st.plex && st.plex_claimed === false) return [ 'Not linked', 'warn' ];
 		if (st[id]) return [ 'Running', 'ok' ];
 		if (st.setup) return [ 'Setting up', 'warn' ];
@@ -71,8 +73,8 @@ return baseclass.extend({
 			body: [
 				this.list(st),
 				st && st.setup ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin:10px 0 0' }, [ 'First start: ' + st.setup ]) : '',
-				st && st.plex && st.plex_claimed === false ? E('p', { 'class': 'roam-small', 'style': 'margin:10px 0 0' }, [
-					'Plex is not linked to your Plex account yet. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Link it on the Apps page' ]), '.' ]) : '',
+				st && (st.plex_off || (st.plex && st.plex_claimed === false)) ? E('p', { 'class': 'roam-small', 'style': 'margin:10px 0 0' }, [
+					'Plex is off until you link it to your Plex account. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Link it on the Apps page' ]), '.' ]) : '',
 				E('p', { 'class': 'roam-muted roam-small', 'style': 'margin:10px 0 0' }, [ 'Open these from any device on this router\'s Wi-Fi or Ethernet.' ])
 			],
 			actions: [

@@ -3,7 +3,7 @@
 #
 #   ./build.sh            Raspberry Pi 4 SD-card image  ->  output/*rpi-4*-factory.img.gz
 #   ./build.sh rpi3       Raspberry Pi 3 SD-card image (also Zero 2 W, Pi 2 v1.2; router only)
-#   ./build.sh rpi5       Raspberry Pi 5 SD-card image (also CM5; router only; not tested)
+#   ./build.sh rpi5       Raspberry Pi 5 SD-card image (also CM5; router only; PCIe HAT drivers)
 #   ./build.sh x86test    x86-64 test image (with simulated Wi-Fi radios) for a QEMU VM
 #   ./build.sh ct-arm64   router as a container rootfs (Roam host); ct-x86 for a test VM
 #   ./build.sh host-bundle  installer folder for an existing Raspberry Pi OS
@@ -184,8 +184,14 @@ PKGS=(
   # Update downloads (uclient-fetch hangs on github.com):
   curl
 )
-# MT7916 M.2 card on the Compute Module 5 test rig (2.4 + 5 GHz access point):
-[[ $MODE == rpi5 ]] && PKGS+=(kmod-mt7915e kmod-mt7916-firmware)
+# Pi 5 / CM5: PCIe HAT parts. RTL8125 2.5G Ethernet (ZP596 HAT) and the common M.2 Wi-Fi
+# cards: MediaTek MT7915/7916 and MT7921/7922, Intel, Qualcomm Atheros, Realtek.
+[[ $MODE == rpi5 ]] && PKGS+=(kmod-r8169 r8169-firmware
+  kmod-mt7915e kmod-mt7916-firmware kmod-mt7921e kmod-mt7922-firmware
+  kmod-iwlwifi iwlwifi-firmware-iwl7260 iwlwifi-firmware-iwl7265d iwlwifi-firmware-iwl8265
+  iwlwifi-firmware-iwl9260 iwlwifi-firmware-iwl9000 iwlwifi-firmware-ax200 iwlwifi-firmware-ax210
+  kmod-ath9k kmod-ath10k ath10k-firmware-qca6174 ath10k-firmware-qca9377 ath10k-firmware-qca988x
+  kmod-rtw88-8821ce kmod-rtw88-8822be kmod-rtw88-8822ce pciutils)
 [[ $MODE == x86test ]] && PKGS+=(kmod-mac80211-hwsim ip-full kmod-veth)
 # Container: the host's kernel and drivers are used, so no kernel modules/firmware/USB tools.
 if (( CONTAINER )); then
@@ -237,6 +243,11 @@ case "$MODE" in rpi4|rpi3|rpi5|ct-arm64) GOARCH_=arm64 ;; *) GOARCH_=amd64 ;; es
 chmod 0755 "$STAGE/lib/netifd/proto/teleport.sh" "$STAGE/lib/netifd/teleport-hook"
 
 mkdir -p "$IB/tmp"
+# Pi 5: switch on the PCIe connector for HATs without an ID chip (the ZP596 has none).
+if [[ $MODE == rpi5 ]]; then
+  CFG="$IB/target/linux/bcm27xx/image/config.txt"
+  grep -q '^dtparam=pciex1$' "$CFG" || printf '\n[pi5]\n# Roam: PCIe HAT (Ethernet / Wi-Fi card)\ndtparam=pciex1\n[all]\n' >> "$CFG"
+fi
 make -C "$IB" image PROFILE="$PROFILE" PACKAGES="${PKGS[*]}" FILES="$STAGE" \
      EXTRA_IMAGE_NAME="roam" ROOTFS_PARTSIZE=512
 

@@ -48,15 +48,14 @@ from Advanced Settings › System › Backup / Flash Firmware.
 ## First start
 
 1. Plug the USB wireless adapter in **before** powering on. The first boot takes about 1–2 minutes.
-2. Connect to the router:
-   - **Wi-Fi:** `Roam-XXXX` (four random characters), password `roam-pi-setup`.
-   - **Cable:** use the Ethernet port.
+2. Connect to the router with a cable to the Ethernet port. **Wi-Fi is off until you set it up** (step 5), so nothing is broadcast with a password that every Roam router shares.
+   - **Pis without an Ethernet port** (Zero 2 W, 3A+): the Wi-Fi `Roam-XXXX` starts with a password unique to this router. It is in `roam-wifi.txt` on the SD card's boot partition (readable on any computer). The Dashboard reminds you to replace it.
 3. Open **http://192.168.8.1**. The first page asks you to **choose the admin password** (also used for SSH as `root`), then signs you straight in.
    - **Strong passwords are required by default:** at least 14 characters; 3 of lower case, upper case, numbers and symbols (or 20+ characters); no runs like `aaaa` or `1234`; no common words like "password". A meter and checklist show progress, and **Suggest a strong password** fills in a random one (save it in a password manager).
    - **The "Require a strong password" switch** can be turned off; then any non-empty password is accepted. The choice is remembered for System › Admin password, which uses the same rules.
    - **Until a password is chosen, nobody can sign in or SSH in:** first boot gives `root` a random password nobody knows (stock OpenWrt has none, so any password would work). The router checks the rules itself, and only accepts the form from its own page, so another website can't set the password for you.
 4. **Internet › Repeater › Scan for networks** connects the router to hotel or home Wi-Fi.
-5. **Wireless:** change the Wi-Fi name and password from the defaults.
+5. **Wireless › My Wi-Fi:** choose the network name and your own password, tick **Enabled** and press **Save**. The Dashboard shows **Set up Wi-Fi** until then. The setup passwords (`roam-pi-setup` and the like) are refused.
 
 The router uses **192.168.8.x** for its own network, so it doesn't clash with the
 192.168.1.x networks that most hotels and homes use.
@@ -126,6 +125,9 @@ Adapters with the same chip should behave the same. **Swapping adapters while th
 - Guest Wi-Fi gets Internet access only. Guests can't see each other or your devices, and can't reach the router's interface.
 - HTTPS for the web interface is available at `https://192.168.8.1` with a self-signed certificate. It isn't forced.
 - Rollback protection: changes made in the interface roll back automatically if they make the router unreachable.
+- Wi-Fi is off until the owner sets it up, and never broadcasts with a shared default password (see First start).
+- Roam host: Plex is installed but **stays off until it is linked to your Plex account**. An unlinked Plex server can be claimed by anyone who reaches it.
+- Roam host: if the router container stops, the Pi takes the Ethernet port back (DHCP) so you can repair it. On that port a firewall then allows only SSH (key only), so Plex, RomM and the rest can't be reached from that network.
 
 ## Appearance
 
@@ -495,12 +497,12 @@ The router's **Dashboard** gets an **Apps** card showing whether Games and Plex 
 2. **Boot the Pi.** The first start takes about 5–10 minutes:
    1. The SD card's root partition is expanded.
    2. The bundled packages are installed.
-   3. **The router starts.** The Wi-Fi `Roam-XXXX` appears and http://192.168.8.1 works.
-   4. The app images are loaded, and RomM and Plex start.
+   3. **The router starts.** http://192.168.8.1 works from a device plugged into the Ethernet port. Wi-Fi stays off until you set it up there (see First start).
+   4. The app images are loaded, and RomM starts. Plex is installed but stays off until you link it (step 4).
 
    While this runs, the router's Dashboard shows **"Setting up"** with the current step. The log is in `/var/log/roam-firstboot.log`. If something fails, the setup runs again at the next boot.
 3. **Optional:** options for `install.sh` can go in `roam-options.txt` on the boot partition, on one line, e.g. `--plex-claim claim-xxxx`.
-4. **Link Plex to your Plex account** (once): Apps › Plex › **Link your Plex account**. Get a code at https://plex.tv/claim (valid 4 minutes), paste it, and the router links the server; then add libraries in Plex. Until then, Plex shows **Not linked** and says you have no access when you sign in.
+4. **Link Plex to your Plex account** (once): Apps › Plex › **Link your Plex account**. Get a code at https://plex.tv/claim (valid 4 minutes), paste it, and the Pi starts Plex and links it (the first start takes a minute or two); then add libraries in Plex. Until then Plex shows **Off until linked** and isn't running: an unlinked Plex server can be taken over by anyone who reaches it. If linking fails, Plex is stopped again.
 
 **If Games stays "Starting / stopped"** while Plex runs (an image built before 26 Nov 2026), the game database's one-time setup timed out. If you haven't created a RomM account yet, reset it on the Pi: `sudo systemctl stop roam-apps && sudo find /var/lib/roam-apps/romm-db -mindepth 1 -delete && sudo systemctl start roam-apps`, then allow about 3 minutes. Newer images set up and check the database before starting the apps.
 

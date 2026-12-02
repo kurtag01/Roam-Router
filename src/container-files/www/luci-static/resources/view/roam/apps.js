@@ -15,7 +15,7 @@ const MORE = {
 	         'First visit: RomM asks you to create its admin account.' ],
 	plex: [ 'Put movies, shows and music in media/Movies, media/TV Shows and media/Music on the Pi.',
 	        'Plex Media Server runs on the Pi: it holds your library and streams it to the Plex app on your phone, TV or laptop.',
-	        'Link it to your Plex account once (button below), then add the libraries in Plex: Settings \u203a Libraries.' ]
+	        'Plex stays off until you link it to your Plex account (button below): an unlinked Plex server could be taken over by anyone who reaches it. Then add the libraries in Plex: Settings \u203a Libraries.' ]
 };
 
 return view.extend({
@@ -32,18 +32,27 @@ return view.extend({
 			const v = code.value.trim();
 			if (!/^claim-[A-Za-z0-9_-]{10,64}$/.test(v)) { err.textContent = 'Paste the whole code; it starts with "claim-".'; err.style.display = ''; return; }
 			btn.disabled = true; btn.textContent = 'Linking…'; err.style.display = 'none';
-			L.resolveDefault(fs.exec_direct('/usr/libexec/roam/plex-claim', [ v ], 'json'), { ok: false, error: 'The router could not run the link step.' }).then((r) => {
-				if (r && r.ok) {
+			const failed = (msg) => { err.textContent = msg || 'Linking failed.'; err.style.display = ''; btn.disabled = false; btn.textContent = 'Link server'; };
+			const CLAIM = '/usr/libexec/roam/plex-claim';
+			/* The Pi starts Plex, links it and reports back (first start: up to a few minutes). */
+			const wait = (n) => L.resolveDefault(fs.exec_direct(CLAIM, [ 'status' ], 'json'), {}).then((s) => {
+				if (s && s.state == 'linked') {
 					ui.hideModal();
-					ui.addNotification(null, E('p', {}, [ 'Plex is linked to your account. Open Plex and add your libraries (Settings \u203a Libraries).' ]), 'info');
+					ui.addNotification(null, E('p', {}, [ 'Plex is linked to your account and running. Open Plex and add your libraries (Settings \u203a Libraries).' ]), 'info');
 					return this.refresh && this.refresh();
 				}
-				err.textContent = (r && r.error) || 'Linking failed.'; err.style.display = '';
-				btn.disabled = false; btn.textContent = 'Link server';
+				if (s && s.state == 'failed') return failed(s.error);
+				if (n > 120) return failed('The Pi did not answer. Check that it is on, then try again with a new code.');
+				btn.textContent = 'Starting Plex and linking…';
+				window.setTimeout(() => wait(n + 1), 3000);
+			});
+			L.resolveDefault(fs.exec_direct(CLAIM, [ v ], 'json'), { ok: false, error: 'The router could not run the link step.' }).then((r) => {
+				if (r && r.ok) return wait(0);
+				failed(r && r.error);
 			});
 		});
 		ui.showModal('Link Plex to your account', [
-			E('p', { 'class': 'roam-muted' }, [ 'This makes you the owner of the Plex server on this router, so you can sign in to it from any Plex app. You only do this once.' ]),
+			E('p', { 'class': 'roam-muted' }, [ 'This makes you the owner of the Plex server on this router, so you can sign in to it from any Plex app. Plex starts once it is linked. You only do this once.' ]),
 			E('ol', { 'style': 'margin:0 0 14px 20px;padding:0;line-height:1.6' }, [
 				E('li', {}, [ 'Open ', E('a', { 'href': 'https://plex.tv/claim', 'target': '_blank', 'rel': 'noopener' }, [ 'plex.tv/claim' ]), ' and sign in with your Plex account.' ]),
 				E('li', {}, [ 'Copy the code it shows (it starts with "claim-" and is valid for 4 minutes).' ]),
@@ -67,9 +76,10 @@ return view.extend({
 					E('ul', { 'class': 'roam-muted roam-small', 'style': 'margin:12px 0 0 18px;padding:0;list-style:disc' }, (MORE[a.id] || []).map((t) => E('li', {}, [ t ])))
 				],
 				actions: [
-					(a.id == 'plex' && st && st.plex && st.plex_claimed === false)
+					(a.id == 'plex' && st && st.plex_link != 'linking' && (st.plex_off || (st.plex && st.plex_claimed === false)))
 						? E('button', { 'class': 'btn cbi-button-action', 'click': () => this.linkPlex() }, [ 'Link your Plex account' ]) : '',
-					E('a', { 'class': 'btn ' + ((a.id == 'plex' && st && st.plex_claimed === false) ? 'cbi-button' : 'cbi-button-action'), 'href': a.url(), 'target': '_blank' }, [ 'Open ' + a.title ])
+					(a.id == 'plex' && st && st.plex_off) ? ''
+						: E('a', { 'class': 'btn ' + ((a.id == 'plex' && st && st.plex_claimed === false) ? 'cbi-button' : 'cbi-button-action'), 'href': a.url(), 'target': '_blank' }, [ 'Open ' + a.title ])
 				] });
 		}));
 	},

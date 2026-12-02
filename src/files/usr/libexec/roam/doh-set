@@ -27,6 +27,9 @@ case "$1" in
 	mullvad-adblock) url='https://adblock.dns.mullvad.net/dns-query';    bs='194.242.2.3' ;;
 	custom)
 		url="$2"; bs="$3"
+		# grep checks line by line: refuse line breaks first.
+		case "$url$bs" in *'
+'*|*"$(printf '\r')"*) echo "invalid URL or bootstrap DNS" >&2; exit 1 ;; esac
 		echo "$url" | grep -qE '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/%-]*)?$' || { echo "invalid URL" >&2; exit 1; }
 		echo "$bs" | grep -qE '^[0-9A-Fa-f:.]+(,[0-9A-Fa-f:.]+)*$' || { echo "invalid bootstrap DNS" >&2; exit 1; }
 		;;

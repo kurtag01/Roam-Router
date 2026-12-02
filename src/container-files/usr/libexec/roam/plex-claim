@@ -1,24 +1,24 @@
 #!/bin/sh
 # Roam: link the Plex Media Server on the Roam host to the owner's Plex account.
 #   plex-claim claim-XXXXXXXX     (code from https://plex.tv/claim, valid for 4 minutes)
-# Plex accepts the claim from its own local network, so the router can do it.
-# Prints JSON: {"ok":true} or {"ok":false,"error":"..."}
+#   plex-claim status             progress of the last link request
+# Plex stays installed but stopped until it is linked (an unlinked server can be claimed by
+# anyone who reaches it). This hands the code to the host (/etc/roam-plex-request), which
+# starts Plex, links it, and keeps it running only if that worked (host: plex-link).
+# Prints JSON: {"ok":true} / {"ok":false,"error":"..."}; status: {"state":"off|linking|linked|failed","error":"..."}
 
-IP=$(uci -q get roam.main.host_ip); IP=${IP:-192.168.8.2}
-code=$(echo "$1" | tr -d ' \t\r\n')
+S=/etc/roam-plex-status
 fail() { printf '{"ok":false,"error":"%s"}\n' "$1"; exit 0; }
 
-echo "$code" | grep -qE '^claim-[A-Za-z0-9_-]{10,64}$' || fail 'That is not a claim code. It starts with claim- and comes from plex.tv/claim.'
-uclient-fetch -q -T 5 -O /tmp/plex-id.$$ "http://$IP:32400/identity" >/dev/null 2>&1 || fail 'Plex is not answering on the Pi. Wait until it shows Running, then try again.'
-if grep -q 'claimed="1"' /tmp/plex-id.$$; then rm -f /tmp/plex-id.$$; fail 'This Plex server is already linked to an account.'; fi
-rm -f /tmp/plex-id.$$
-
-if ! uclient-fetch -q -T 30 -O /dev/null --post-data= "http://$IP:32400/myplex/claim?token=$code" >/dev/null 2>&1; then
-	fail 'Plex did not accept the code. Codes expire after 4 minutes: get a new one at plex.tv/claim and try again.'
+if [ "$1" = status ]; then
+	[ -s $S ] && head -n 1 $S || echo '{"state":"unknown","error":""}'
+	exit 0
 fi
-# The server re-registers with plex.tv; give it a moment to report claimed="1".
-for i in 1 2 3 4 5 6 7 8 9 10; do
-	uclient-fetch -q -T 5 -O - "http://$IP:32400/identity" 2>/dev/null | grep -q 'claimed="1"' && { logger -t roam "Plex server linked to a Plex account"; echo '{"ok":true}'; exit 0; }
-	sleep 2
-done
-fail 'Plex accepted the code but does not report itself as linked yet. Reload this page in a minute.'
+code=$(echo "$1" | tr -d ' \t\r\n')
+echo "$code" | grep -qE '^claim-[A-Za-z0-9_-]{10,64}$' || fail 'That is not a claim code. It starts with claim- and comes from plex.tv/claim.'
+grep -q '"state":"linking"' $S 2>/dev/null && [ $(( $(date +%s) - $(sed -n 's/.*"time":\([0-9]*\).*/\1/p' $S) )) -lt 400 ] &&
+	fail 'Plex is already being linked. Wait for it to finish.'
+printf '{"state":"linking","error":"","time":%s}\n' "$(date +%s)" > $S
+( umask 077; echo "$code" > /etc/roam-plex-request.tmp ) && mv /etc/roam-plex-request.tmp /etc/roam-plex-request
+logger -t roam "Plex link requested"
+echo '{"ok":true}'

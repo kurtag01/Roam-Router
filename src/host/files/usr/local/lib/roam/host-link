@@ -18,8 +18,38 @@ set_dns() {
 	fi
 }
 
+# Fallback (router stopped): the Pi is then directly on whatever network the port is
+# plugged into, with no router in front. Allow only SSH (keys only) and the DHCP replies;
+# Plex, RomM and everything else stay unreachable there.
+fallback_firewall() {
+	command -v nft >/dev/null || return 0
+	nft -f - <<EOF
+table inet roam_fallback
+delete table inet roam_fallback
+table inet roam_fallback {
+	chain input {
+		type filter hook input priority -10; policy accept;
+		iifname != "$ETH" accept
+		ct state established,related accept
+		udp sport 67 udp dport 68 accept
+		udp sport 547 udp dport 546 accept
+		meta l4proto { icmp, ipv6-icmp } accept
+		tcp dport 22 accept
+		drop
+	}
+	# Docker's published ports (RomM) are forwarded, not delivered to the host.
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		iifname "$ETH" ct state established,related accept
+		iifname "$ETH" drop
+	}
+}
+EOF
+}
+
 case "$1" in
 up)
+	nft delete table inet roam_fallback 2>/dev/null
 	i=0
 	while [ $i -lt 60 ] && ! ip link show rhost >/dev/null 2>&1; do sleep 1; i=$((i + 1)); done
 	ip link show rhost >/dev/null 2>&1 || { logger -t roam "host-link: rhost did not appear"; exit 1; }
@@ -30,6 +60,7 @@ up)
 	logger -t roam "host-link: host is $HOST_IP on the router LAN"
 	;;
 fallback)
+	fallback_firewall || logger -t roam "host-link: could not set the fallback firewall"
 	ip route del default via $ROUTER_IP dev rhost 2>/dev/null
 	set_dns "1.1.1.1 9.9.9.9" 
 	sleep 2

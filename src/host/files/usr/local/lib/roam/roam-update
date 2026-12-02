@@ -165,6 +165,11 @@ DONE=1
 
 # ---- 4. Apps, version record ----
 cp /opt/roam-setup/release "$REL"; [[ -f /opt/roam-setup/release.pub ]] && cp /opt/roam-setup/release.pub "$PUB"
+# Plex runs only once linked to a Plex account (plex-gate); the Apps page links it (roam-plex.path).
+if [[ -f /opt/roam-apps/compose.yml ]]; then
+	systemctl enable --now roam-plex.path >/dev/null 2>&1
+	/usr/local/lib/roam/plex-gate >>"$LOG" 2>&1
+fi
 if (( APPS_CHANGED )); then
 	status restarting "Router updated; restarting Games and Plex with their new versions" "$LATEST"
 	if /usr/local/lib/roam/apps-images tag "$LOCK" >>"$LOG" 2>&1; then
