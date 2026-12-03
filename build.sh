@@ -102,9 +102,9 @@ fi
 
 if [[ $MODE == release ]]; then
   # Everything a GitHub release needs, in output/release/.
-  "$0" rpi4 && "$0" rpi3 && "$0" ct-arm64 && "$0" host-bundle && "$0" host-image
+  "$0" rpi4 && "$0" rpi3 && "$0" rpi5 && "$0" ct-arm64 && "$0" host-bundle && "$0" host-image
   R="$HERE/output/release"; rm -rf "$R"; mkdir -p "$R"; V="$ROAM_VERSION"
-  for n in 4 3; do
+  for n in 4 3 5; do
     cp "$HERE"/output/openwrt-$VER-roam-*-rpi-$n-squashfs-factory.img.gz "$R/roam-$V-rpi$n-factory.img.gz"
     cp "$HERE"/output/openwrt-$VER-roam-*-rpi-$n-squashfs-sysupgrade.img.gz "$R/roam-$V-rpi$n-sysupgrade.img.gz"
   done
@@ -121,6 +121,8 @@ if [[ $MODE == release ]]; then
     "rpi4-factory": "roam-$V-rpi4-factory.img.gz",
     "rpi3": "roam-$V-rpi3-sysupgrade.img.gz",
     "rpi3-factory": "roam-$V-rpi3-factory.img.gz",
+    "rpi5": "roam-$V-rpi5-sysupgrade.img.gz",
+    "rpi5-factory": "roam-$V-rpi5-factory.img.gz",
     "host": "roam-host-$V.tar.gz",
     "host-image": "roam-host-pi4-$V.img.xz"
   }
@@ -241,6 +243,10 @@ if [[ -f $PUBKEY ]]; then cp "$PUBKEY" "$STAGE/etc/roam/release.pub"; else rm -f
 case "$MODE" in rpi4|rpi3|rpi5|ct-arm64) GOARCH_=arm64 ;; *) GOARCH_=amd64 ;; esac
 "$HERE/src/teleport/build.sh" "$GOARCH_" "$STAGE"
 chmod 0755 "$STAGE/lib/netifd/proto/teleport.sh" "$STAGE/lib/netifd/teleport-hook"
+
+# Security-patched packages built with OpenWrt's SDK (src/sdk): the Image Builder
+# prefers them over the release's older builds.
+"$HERE/src/sdk/build-pkgs.sh" "$VER" "$TGT" "$WORK" "$IB/packages"
 
 mkdir -p "$IB/tmp"
 # Pi 5: switch on the PCIe connector for HATs without an ID chip (the ZP596 has none).

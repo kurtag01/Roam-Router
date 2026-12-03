@@ -61,6 +61,27 @@ never install a version older than they run, so fix forward with a new version.
   image's `.sig` file with `gpg --verify` before pinning the checksum. The build stops if
   the download does not match.
 
+## Security-patched OpenWrt packages (src/sdk)
+
+When a security fix is on OpenWrt's branch but not yet in the release Roam builds on,
+`src/sdk/build-pkgs.sh` builds the fixed package with the official OpenWrt SDK for each
+target, and the Image Builder uses it instead of the release's. The recipes in
+`src/sdk/packages/` are copies from OpenWrt at the commit noted in the script, with the
+release number raised above the release's own so they always win.
+
+- Currently: Mbed TLS 3.6.8.
+- OpenWrt sometimes rebuilds a release's packages with fixes without changing the
+  version (dnsmasq 2.93-r4 got the 25.12 branch's security patches this way in Nov 2026).
+  To check whether a fix is in, build the patched package with the SDK and compare the
+  binary with the release's: OpenWrt builds are reproducible, so identical means included.
+- **When moving to a new OpenWrt release** (e.g. 25.12.7), check its versions: drop a
+  package from `src/sdk/packages/` (and from the list at the end of the script) once
+  the release ships the same fixes or newer. A recipe left behind could still replace the
+  release's build when its version is higher.
+- Fixes that a package can't carry (the kernel, the C library) wait for the OpenWrt
+  release. A firewall rule can sometimes block the attack meanwhile; see
+  `src/files/usr/share/nftables.d/`.
+
 ## Adding a board
 
 A standalone board needs a build target in `build.sh` (OpenWrt target and profile), its

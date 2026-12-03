@@ -62,12 +62,12 @@ if (( OFFLINE )) && compgen -G "$HERE/debs/*.deb" >/dev/null; then
 	if (( ! ok )); then
 		echo "  bundled packages failed; trying the Internet"
 		apt-get update -qq || true
-		apt-get install "${APTOPT[@]}" lxc iw rfkill usbmuxd openssl zstd curl >/dev/null
+		apt-get install "${APTOPT[@]}" lxc iw rfkill usbmuxd openssl zstd curl unattended-upgrades >/dev/null
 		(( APPS )) && apt-get install "${APTOPT[@]}" docker.io docker-compose >/dev/null
 	fi
 else
 	apt-get update -qq
-	apt-get install "${APTOPT[@]}" lxc iw rfkill usbmuxd openssl zstd curl >/dev/null
+	apt-get install "${APTOPT[@]}" lxc iw rfkill usbmuxd openssl zstd curl unattended-upgrades >/dev/null
 	if (( APPS )); then
 		apt-get install "${APTOPT[@]}" docker.io >/dev/null
 		apt-get install "${APTOPT[@]}" docker-compose >/dev/null 2>&1 || apt-get install "${APTOPT[@]}" docker-compose-plugin >/dev/null 2>&1 || true

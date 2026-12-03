@@ -1,4 +1,4 @@
-# Roam: OpenWrt travel router for Raspberry Pi 4 and 3
+# Roam: OpenWrt travel router for Raspberry Pi 5, 4 and 3
 
 Stock **OpenWrt 25.12.6** (same packages, kernel and security updates as the official
 image) with a simpler, card-based web interface laid out like a commercial travel router.
@@ -6,7 +6,8 @@ The full OpenWrt interface (LuCI) is still there,
 under **Advanced Settings** in the sidebar.
 
 **Download:** the newest images are on the [Releases page](https://github.com/kurtag01/Roam-Router/releases/latest):
-- `roam-host-pi4-<version>.img.xz`: Pi 4 as router **plus Games (RomM) and Plex**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
+- `roam-host-pi4-<version>.img.xz`: Pi 4 or Pi 5 as router **plus Games (RomM) and Plex**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
+- `roam-<version>-rpi5-factory.img.gz`: Pi 5 as a router only. Flash to an SD card. See [Raspberry Pi 5](#raspberry-pi-5).
 - `roam-<version>-rpi4-factory.img.gz`: Pi 4 as a router only. Flash to an SD card.
 - `roam-<version>-rpi3-factory.img.gz`: Pi 3 as a router only. Flash to an SD card. See [Supported boards](#supported-boards).
 
@@ -16,6 +17,8 @@ Installed routers update themselves from the same page: see [Updates](#updates).
 
 | Board | Router only | Router + Games + Plex | Notes |
 |---|---|---|---|
+| Pi 5 | Yes | Yes | 4 GB model tested. Needs a 5 V / 5 A power supply. See [Raspberry Pi 5](#raspberry-pi-5). |
+| CM5 | Same image as the Pi 5 | Not tested | Not tested. |
 | Pi 4 | Yes | Yes | 8 GB model tested. |
 | Pi 3 Model B | Yes | No (1 GB RAM) | Tested. 2.4 GHz built-in Wi-Fi, 100 Mbps Ethernet. |
 | Pi 3B+ | Same image as the Pi 3 | No | Not tested. 2.4 and 5 GHz built-in Wi-Fi. |
@@ -33,9 +36,20 @@ broadcasting on 5 GHz:
 - **Updates:** the upgrade check accepted the Pi 3 image and refused the Pi 4 image.
 - **Not tested:** devices on its Wi-Fi, VPN speed, ad blocking and banIP, a restart, and a real update.
 
+## Raspberry Pi 5
+
+Tested on a **Pi 5 4 GB** (2026-12-01/02) with an official-spec 5 V / 5 A power supply (a weaker one caused under-voltage and hangs):
+- **Router only** (`rpi5` image): first start, Ethernet, Repeater, WireGuard VPN, and restoring the settings of a Pi 4 all worked.
+- **Router + Games + Plex** (host image): the router container, Repeater, VPN, RomM and Plex all worked. The image sets what the Pi 5 needs automatically: the 4 KB-page kernel (`kernel=kernel8.img`; OpenWrt does not run on the Pi 5's default 16 KB-page kernel) and the PCIe connector.
+- **Your own Wi-Fi needs a USB Wi-Fi adapter** (see [USB Wi-Fi adapters](#usb-wi-fi-adapters)), as on the Pi 4: the built-in radio could not broadcast while it was connected to the hotel's Wi-Fi.
+
+**PCIe HATs** (for example a HAT with a 2.5 Gb Ethernet port and an M.2 Wi-Fi slot): the `rpi5` image switches on the PCIe connector (`dtparam=pciex1`) and includes drivers for Realtek 2.5 Gb Ethernet (r8169) and for MediaTek (MT7915/MT7916/MT7921/MT7922), Intel (iwlwifi), Qualcomm (ath9k/ath10k) and Realtek (rtw88) Wi-Fi cards. If a 2.5 Gb port is found at the first start, it becomes the Internet port and the built-in port stays on your network.
+- **Not tested yet:** the HAT we tried never brought up its PCIe link (on Raspberry Pi OS either), so the HAT's Ethernet and Wi-Fi are untested.
+- **Wi-Fi cards:** a MediaTek MT7922 (e.g. AMD RZ616, M.2 2230) is the best choice. Intel cards can't broadcast a 5 GHz network on Linux, and Intel "CNVi" cards (9560NGW, AX201, AX211 and similar) can't work in a Pi at all.
+
 ## Flash it
 
-Image: `roam-<version>-rpi4-factory.img.gz` or `roam-<version>-rpi3-factory.img.gz` (built locally: `output/openwrt-*-roam-*-rpi-4-squashfs-factory.img.gz`, `...-rpi-3-...`)
+Image: `roam-<version>-rpi4-factory.img.gz`, `roam-<version>-rpi5-factory.img.gz` or `roam-<version>-rpi3-factory.img.gz` (built locally: `output/openwrt-*-roam-*-rpi-4-squashfs-factory.img.gz`, `...-rpi-5-...`, `...-rpi-3-...`)
 
 - **Raspberry Pi Imager:** Choose OS › Use custom › pick the `.img.gz` › choose the SD card › Write.
   (balenaEtcher works the same way.)
@@ -127,6 +141,8 @@ Adapters with the same chip should behave the same. **Swapping adapters while th
 - Rollback protection: changes made in the interface roll back automatically if they make the router unreachable.
 - Wi-Fi is off until the owner sets it up, and never broadcasts with a shared default password (see First start).
 - Roam host: Plex is installed but **stays off until it is linked to your Plex account**. An unlinked Plex server can be claimed by anyone who reaches it.
+- Security fixes ahead of OpenWrt releases: when OpenWrt has fixed a package on its branch but not yet in a release, Roam builds the fixed package itself (currently Mbed TLS 3.6.8). The router also drops TCP packets with IPv4 options addressed to itself, which blocks the Linux TCP flaw CVE-2026-98432 until OpenWrt ships a fixed kernel.
+- Roam host: Debian and Raspberry Pi OS updates install automatically every day. If one needs a restart (a new kernel), the Pi restarts at 4 a.m. in the router's time zone (set it under System), and the router and Wi-Fi are down for about 2 minutes.
 - Roam host: if the router container stops, the Pi takes the Ethernet port back (DHCP) so you can repair it. On that port a firewall then allows only SSH (key only), so Plex, RomM and the rest can't be reached from that network.
 
 ## Appearance
@@ -437,6 +453,7 @@ Routers update only from **this project's GitHub releases**, never straight from
 
 ```
 ./build.sh            # Raspberry Pi 4 image  -> output/
+./build.sh rpi5       # Raspberry Pi 5 image (also CM5; PCIe HAT drivers)
 ./build.sh rpi3       # Raspberry Pi 3 image (also 3A+/3B+/Zero 2 W/Pi 2 v1.2)
 ./build.sh x86test    # x86 VM test image with simulated radios (+ a fake "HotelWiFi")
 ./build.sh release    # everything for a GitHub release -> output/release/ (see RELEASING.md)
@@ -459,7 +476,7 @@ The OpenWrt Image Builder is downloaded to `~/openwrt-ib/` and checked against O
 
 # Roam host: router + games + Plex on Raspberry Pi OS
 
-Instead of the standalone image, the Pi can run **Raspberry Pi OS (64-bit)**. On top of that:
+Instead of the standalone image, a Pi 4 or Pi 5 can run **Raspberry Pi OS (64-bit)**. On top of that:
 - **The router:** Roam OpenWrt runs as an LXC container, with the same interface and features. The container gets the Pi's Ethernet port, both Wi-Fi radios and USB tethering devices.
 - **The apps:** they run in Docker next to the router and are reachable only from the router's own network:
 
@@ -491,7 +508,7 @@ The router's **Dashboard** gets an **Apps** card showing whether Games and Plex 
 
 ## Ready-to-flash image (easiest)
 
-`output/roam-host-pi4-<date>.img.xz` is Raspberry Pi OS Lite (64-bit, trixie) with everything bundled: the router, RomM, Plex and all the packages they need. It needs no Internet to set up.
+`output/roam-host-pi4-<date>.img.xz` (for the Pi 4 and the Pi 5, despite its name) is Raspberry Pi OS Lite (64-bit, trixie) with everything bundled: the router, RomM, Plex and all the packages they need. It needs no Internet to set up.
 
 1. **Flash it** to an SD card of 8 GB or more. In Raspberry Pi Imager choose "Use custom" (or use `xz -dc … | sudo dd of=/dev/sdX bs=4M`). Don't apply OS customisation: the image already has cloud-init settings on the boot partition (`user-data`: user `roam`, hostname `roam-host`, SSH by key only). **For SSH access, add your public key to `user-data` on the boot partition before the first boot** (instructions are in the file); then `ssh roam@192.168.8.2`. Builds use `src/host-image/boot/user-data` if you create one (it is not in git, since it holds your key), otherwise the template `user-data.example`.
 2. **Boot the Pi.** The first start takes about 5–10 minutes:

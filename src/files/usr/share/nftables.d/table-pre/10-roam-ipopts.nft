@@ -1,0 +1,7 @@
+# Roam: drop TCP packets carrying IPv4 options addressed to the router itself.
+# Normal traffic never sets IP options; a SYN with options can trigger a kernel
+# use-after-free (CVE-2026-98432, fixed in Linux 6.12.113). Kept as hardening after that.
+chain roam_ipopts {
+	type filter hook input priority filter - 1; policy accept;
+	meta nfproto ipv4 ip hdrlength != 5 meta l4proto tcp counter drop comment "Roam: TCP with IPv4 options"
+}

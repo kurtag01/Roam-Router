@@ -47,6 +47,18 @@ table inet roam_fallback {
 EOF
 }
 
+# The host follows the router's time zone (System page), so its nightly update restart
+# (unattended-upgrades, 04:00) happens at night where the owner is.
+sync_timezone() {
+	local z
+	z=$(sed -n "s/^[[:space:]]*option zonename '\([A-Za-z0-9_+\/-]*\)'.*/\1/p" /var/lib/lxc/roam/rootfs/etc/config/system 2>/dev/null | head -n 1)
+	case "$z" in ''|*..*|UTC) return 0 ;; esac
+	[ -f "/usr/share/zoneinfo/$z" ] || return 0
+	[ "$(cat /etc/timezone 2>/dev/null)" = "$z" ] && return 0
+	timedatectl set-timezone "$z" 2>/dev/null || { ln -sf "/usr/share/zoneinfo/$z" /etc/localtime; echo "$z" > /etc/timezone; }
+	logger -t roam "host-link: time zone set to $z (from the router)"
+}
+
 case "$1" in
 up)
 	nft delete table inet roam_fallback 2>/dev/null
@@ -58,6 +70,7 @@ up)
 	ip route replace default via $ROUTER_IP dev rhost metric 50
 	set_dns $ROUTER_IP lan
 	logger -t roam "host-link: host is $HOST_IP on the router LAN"
+	sync_timezone
 	;;
 fallback)
 	fallback_firewall || logger -t roam "host-link: could not set the fallback firewall"

@@ -5,7 +5,7 @@
 set -euo pipefail
 BASE=$1 OUT=$2 BUNDLE=$3 BOOTF=$4
 W=/tmp/mk; mkdir -p $W
-PKGS="lxc iw rfkill usbmuxd openssl zstd curl docker.io docker-compose"
+PKGS="lxc iw rfkill usbmuxd openssl zstd curl unattended-upgrades docker.io docker-compose"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq fdisk e2fsprogs >/dev/null

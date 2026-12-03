@@ -1,0 +1,15 @@
+// Roam host: install Debian and Raspberry Pi OS updates automatically every day.
+// If an update needs a restart (a new kernel), restart at 4 a.m. host time; the host
+// follows the router's time zone (System page). The router and Wi-Fi are down ~2 minutes.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+	"origin=Debian,codename=${distro_codename},label=Debian";
+	"origin=Debian,codename=${distro_codename}-updates,label=Debian";
+	"origin=Raspberry Pi Foundation,codename=${distro_codename},label=Raspberry Pi Foundation";
+};
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+// Keep Roam's own changes to configuration files.
+Dpkg::Options { "--force-confdef"; "--force-confold"; };
