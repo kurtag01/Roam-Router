@@ -25,20 +25,6 @@ if [[ ! -d $SDK ]]; then
 fi
 
 cd "$SDK"
-# The SDK's prerequisite check wants ncurses headers, which only its menuconfig uses.
-# If that is the only thing missing (no root to install it), let the build go on; any
-# other missing build tool still stops it.
-if [[ ! -f staging_dir/host/.prereq-build ]]; then
-  out=$(make prereq 2>&1) || {
-    missing=$(grep 'Build dependency:' <<<"$out" | sort -u)
-    if [[ -n $missing && $(grep -vc 'Please install ncurses' <<<"$missing") == 0 ]]; then
-      echo "SDK: ncurses headers missing (only needed for menuconfig); continuing"
-      touch staging_dir/host/.prereq-build
-    else
-      echo "$out" | tail -20 >&2; exit 1
-    fi; }
-fi
-
 # ---- Our patched packages (local packages take precedence over feeds) ----
 mkdir -p package/roam
 rsync -a --delete "$HERE/packages/" package/roam/
@@ -48,7 +34,20 @@ cat > .config <<EOC
 # CONFIG_ALL_KMODS is not set
 CONFIG_PACKAGE_libmbedtls=m
 EOC
-make defconfig >/dev/null
+# defconfig runs the SDK's prerequisite check (needs .config first: without one, make
+# would start the interactive menuconfig). The check wants ncurses headers, which only
+# menuconfig uses: if they are the only thing missing (no root to install them), go on;
+# any other missing build tool stops the build.
+if ! out=$(make defconfig 2>&1); then
+  missing=$(grep 'Build dependency:' <<<"$out" | sort -u || true)
+  if [[ -n $missing ]] && ! grep -qv 'Please install ncurses' <<<"$missing"; then
+    echo "SDK: ncurses headers missing (only needed for menuconfig); continuing"
+    touch staging_dir/host/.prereq-build
+    make defconfig >/dev/null
+  else
+    echo "$out" | tail -20 >&2; exit 1
+  fi
+fi
 make -j"$(nproc)" package/roam/mbedtls/compile >/dev/null || {
   echo "SDK build failed; re-running single-threaded for the log" >&2
   make -j1 V=s package/roam/mbedtls/compile 2>&1 | tail -60 >&2; exit 1; }

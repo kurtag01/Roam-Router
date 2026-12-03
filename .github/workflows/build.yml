@@ -34,7 +34,8 @@ jobs:
       - name: Build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq zstd rsync gawk xz-utils file
+          # OpenWrt SDK prerequisites (src/sdk/build-pkgs.sh) as well
+          sudo apt-get install -y -qq zstd rsync gawk xz-utils file build-essential libncurses-dev unzip bzip2 wget python3 python3-setuptools git
 
       - name: Version check (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
