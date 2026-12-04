@@ -502,7 +502,7 @@ Instead of the standalone image, a Pi 4 or Pi 5 can run **Raspberry Pi OS (64-bi
 | Jellyfin (off until turned on) | http://jellyfin.lan:8096 |
 | The Pi itself (SSH) | 192.168.8.2 |
 
-The router's **Dashboard** gets an **Apps** card showing whether Games, Plex and Jellyfin are running (apps you left off don't count as missing), with their addresses and buttons to open them. The sidebar's **Apps** page has the details: where to put ROMs and media, and what to do on the first visit. The router itself checks the status (`/usr/libexec/roam/app-status`), so it works over HTTPS and from any device.
+The router's **Dashboard** gets an **Apps** card showing whether Games, Plex and Jellyfin are running (apps you left off don't count as missing), with their addresses and buttons to open the ones that run. The buttons open the Pi's address (192.168.8.2) rather than the `.lan` names: those need the router's DNS, which a device's VPN, iCloud Private Relay or the browser's own secure DNS can bypass ("server not found"). The sidebar's **Apps** page has the details: where to put ROMs and media, and what to do on the first visit. The router itself checks the status (`/usr/libexec/roam/app-status`), so it works over HTTPS and from any device.
 
 ## How it fits together
 

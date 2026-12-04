@@ -132,8 +132,8 @@ return view.extend({
 			return rc.card({ icon: a.icon, title: a.title, off: !(st && st[a.id]), pill: p[0], pillClass: p[1],
 				body: [
 					E('p', { 'class': 'roam-muted' }, [ a.text ]),
-					rc.kv([ [ 'Address', E('a', { 'href': a.url(), 'target': '_blank' }, [ a.url() ]) ],
-						[ 'or', E('a', { 'href': a.alt(ip), 'target': '_blank', 'class': 'roam-mono' }, [ a.alt(ip) ]) ] ]),
+					rc.kv([ [ 'Address', apps.addr(st, a, a.alt(ip), a.alt(ip), 'roam-mono') ],
+						[ 'or', apps.addr(st, a, a.url(), a.url()) ] ]),
 					E('ul', { 'class': 'roam-muted roam-small', 'style': 'margin:12px 0 0 18px;padding:0;list-style:disc' }, (MORE[a.id] || []).map((t) => E('li', {}, [ t ])))
 				],
 				actions: [
@@ -145,8 +145,8 @@ return view.extend({
 						? E('button', { 'class': 'btn cbi-button', 'click': () => this.jellyfin(false) }, [ 'Turn off' ]) : '',
 					st && st.jellyfin_state == 'failed' && a.id == 'jellyfin' && st.jellyfin_error
 						? E('p', { 'class': 'roam-small roam-drop-err', 'style': 'width:100%' }, [ 'Last attempt: ' + st.jellyfin_error ]) : '',
-					(a.id == 'plex' && st && st.plex_off) || (a.id == 'jellyfin' && st && !st.jellyfin) ? ''
-						: E('a', { 'class': 'btn ' + ((a.id == 'plex' && st && st.plex_claimed === false) ? 'cbi-button' : 'cbi-button-action'), 'href': a.url(), 'target': '_blank' }, [ 'Open ' + a.title ])
+					!(st && st[a.id]) ? ''
+						: E('a', { 'class': 'btn ' + ((a.id == 'plex' && st && st.plex_claimed === false) ? 'cbi-button' : 'cbi-button-action'), 'href': apps.open(a), 'target': '_blank' }, [ 'Open ' + a.title ])
 				] });
 		}));
 	},

@@ -32,6 +32,12 @@ return baseclass.extend({
 		return uci.get('roam', 'main', 'host_ip') || '192.168.8.2';
 	},
 
+	/* Buttons and first links open the Pi's address: the .lan names need the router's DNS,
+	   which a device's VPN, iCloud Private Relay or the browser's own secure DNS bypass. */
+	open(a) {
+		return a.alt(this.hostIP());
+	},
+
 	/* -> { host: bool, games: bool, plex: bool, jellyfin: bool, jellyfin_state, setup: 'text while the host is still setting up' } */
 	status() {
 		return L.resolveDefault(fs.exec_direct('/usr/libexec/roam/app-status', [], 'json'), null)
@@ -53,6 +59,13 @@ return baseclass.extend({
 	},
 
 	/* Compact list for the Dashboard card. */
+	/* An address: a link while the app runs, plain text otherwise (a link to an app that is
+	   off or still starting only leads to "server not found"). */
+	addr(st, a, url, text, cls) {
+		return (st && st[a.id]) ? E('a', { 'href': url, 'target': '_blank', 'class': cls || '' }, [ text ])
+			: E('span', { 'class': cls || '' }, [ text ]);
+	},
+
 	list(st) {
 		const ip = this.hostIP();
 		return E('ul', { 'class': 'roam-list' }, APPS.map((a) => {
@@ -61,8 +74,8 @@ return baseclass.extend({
 				E('span', { 'class': 'roam-ico sm' + (st && st[a.id] ? '' : ' off') }, [ rc.icon(a.icon, 16) ]),
 				E('span', { 'class': 'grow' }, [
 					E('strong', {}, [ a.title ]),
-					E('span', { 'class': 'roam-small' }, [ E('a', { 'href': a.url(), 'target': '_blank' }, [ a.url().replace(/^http:\/\//, '').replace(/\/$/, '') ]) ]),
-					E('span', { 'class': 'roam-muted roam-small' }, [ 'or ' + a.alt(ip).replace(/^http:\/\//, '') ])
+					E('span', { 'class': 'roam-small' }, [ this.addr(st, a, a.alt(ip), a.alt(ip).replace(/^http:\/\//, '').replace(/\/$/, '')) ]),
+					E('span', { 'class': 'roam-muted roam-small' }, [ 'or ' + a.url().replace(/^http:\/\//, '').replace(/\/$/, '') ])
 				]),
 				E('span', { 'class': 'roam-pill ' + p[1] }, [ p[0] ])
 			]);
@@ -86,12 +99,13 @@ return baseclass.extend({
 				st && st.setup ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin:10px 0 0' }, [ 'First start: ' + st.setup ]) : '',
 				st && (st.plex_off || (st.plex && st.plex_claimed === false)) ? E('p', { 'class': 'roam-small', 'style': 'margin:10px 0 0' }, [
 					'Plex is off until you link it to your Plex account. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Link it on the Apps page' ]), '.' ]) : '',
+				st && this.isOff(st, 'jellyfin') ? E('p', { 'class': 'roam-small', 'style': 'margin:10px 0 0' }, [
+					'Jellyfin is off. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Turn it on on the Apps page' ]), ' if you want it.' ]) : '',
 				E('p', { 'class': 'roam-muted roam-small', 'style': 'margin:10px 0 0' }, [ 'Open these from any device on this router\'s Wi-Fi or Ethernet.' ])
 			],
-			actions: [
-				E('a', { 'class': 'btn cbi-button-action', 'href': APPS[0].url(), 'target': '_blank' }, [ 'Play games' ]),
-				E('a', { 'class': 'btn cbi-button', 'href': APPS[1].url(), 'target': '_blank' }, [ 'Open Plex' ]),
-				E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/roam/apps') }, [ 'Details' ])
-			] });
+			/* Open buttons only for apps that are running. */
+			actions: APPS.filter((a) => st && st[a.id]).map((a, i) =>
+				E('a', { 'class': 'btn ' + (i ? 'cbi-button' : 'cbi-button-action'), 'href': this.open(a), 'target': '_blank' }, [ a.id == 'games' ? 'Play games' : 'Open ' + a.title ])
+			).concat([ E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/roam/apps') }, [ 'Details' ]) ]) });
 	}
 });
