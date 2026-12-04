@@ -1,0 +1,31 @@
+#!/bin/bash
+# Jellyfin runs only once the owner turned it on from the router's Apps page, which also
+# creates its admin account (jellyfin-setup). A Jellyfin whose first-run setup is not done
+# lets the first visitor create the admin account, so it never runs in that state.
+#   jellyfin-gate          before the apps start (roam-apps.service): choose whether it runs
+#   jellyfin-gate state    print on | off
+# The router's Apps page shows the result (/etc/roam-jellyfin-status inside the router).
+A=/opt/roam-apps; D=/var/lib/roam-apps/jellyfin
+STATUS=/var/lib/lxc/roam/rootfs/etc/roam-jellyfin-status
+
+set_up() { grep -qs '<IsStartupWizardCompleted>true</IsStartupWizardCompleted>' "$D/config/config/system.xml"; }
+wanted() { set_up && [[ ! -e $D/off ]]; }
+status() {   # status <state>
+	[[ -d ${STATUS%/*} ]] || return 0
+	# Keep a failed attempt's message until the next attempt.
+	[[ $1 == off ]] && grep -qs '"state":"failed"' "$STATUS" && return 0
+	printf '{"state":"%s","error":"","setup":%s,"time":%s}\n' "$1" "$(set_up && echo true || echo false)" "$(date +%s)" > "$STATUS"
+}
+
+case "${1:-}" in
+state) wanted && echo on || echo off ;;
+'')
+	if wanted; then
+		/usr/local/lib/roam/apps-profile on jellyfin; status on
+	else
+		/usr/local/lib/roam/apps-profile off jellyfin; status off
+		(cd $A && docker compose rm -sf jellyfin) >/dev/null 2>&1
+	fi ;;
+*) echo "usage: $0 [state]" >&2; exit 1 ;;
+esac
+exit 0

@@ -20,7 +20,7 @@ claimed() { curl -s -m 5 "$PLEX/identity" 2>/dev/null | grep -q 'claimed="1"'; }
 [[ $code =~ ^claim-[A-Za-z0-9_-]{10,64}$ ]] || { status failed 'That is not a claim code. It starts with claim- and comes from plex.tv/claim.'; exit 0; }
 [[ -f $ENV ]] || { status failed 'The apps are not installed on this Pi.'; exit 0; }
 status linking
-grep -q '^COMPOSE_PROFILES=' "$ENV" && sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=plex/' "$ENV" || echo 'COMPOSE_PROFILES=plex' >> "$ENV"
+/usr/local/lib/roam/apps-profile on plex
 (cd $A && docker compose up -d plex) >/dev/null 2>&1 || undo 'Plex could not be started on the Pi.'
 
 # Plex prepares its database on the first start: wait until it answers (up to 3 minutes).

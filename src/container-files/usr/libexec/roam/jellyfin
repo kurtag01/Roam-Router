@@ -1,0 +1,32 @@
+#!/bin/sh
+# Roam: turn Jellyfin on the Roam host on or off (Apps page).
+#   jellyfin on [<user> <password>]   user/password: the admin account, needed the first time
+#   jellyfin off
+#   jellyfin status                   progress of the last request
+# Jellyfin stays installed but off until turned on: a Jellyfin whose first-run setup is not
+# done lets the first visitor create its admin account. This hands the request to the host
+# (/etc/roam-jellyfin-request, mode 600), which does the setup (host: jellyfin-setup).
+# Prints JSON: {"ok":true} / {"ok":false,"error":"..."}; status: {"state":"off|starting|on|failed","error":"..."}
+
+S=/etc/roam-jellyfin-status
+R=/etc/roam-jellyfin-request
+fail() { printf '{"ok":false,"error":"%s"}\n' "$1"; exit 0; }
+
+case "$1" in
+status)
+	[ -s $S ] && head -n 1 $S || echo '{"state":"unknown","error":""}'
+	exit 0 ;;
+on|off) ;;
+*) fail 'Unknown command.' ;;
+esac
+grep -q '"state":"starting"' $S 2>/dev/null && [ $(( $(date +%s) - $(sed -n 's/.*"time":\([0-9]*\).*/\1/p' $S) )) -lt 800 ] &&
+	fail 'Jellyfin is already being started. Wait for it to finish.'
+if [ "$1" = on ] && [ -n "$2$3" ]; then
+	echo "$2" | grep -qE '^[A-Za-z0-9._@-]{1,32}$' || fail 'Choose a user name of up to 32 letters, digits and . _ @ -'
+	[ ${#3} -ge 8 ] && [ ${#3} -le 128 ] || fail 'Choose a password of 8 to 128 characters.'
+	case "$3" in *[[:cntrl:]]*) fail 'The password cannot contain control characters.' ;; esac
+fi
+[ "$1" = on ] && printf '{"state":"starting","error":"","time":%s}\n' "$(date +%s)" > $S
+( umask 077; printf '%s\n%s\n%s\n' "$1" "$2" "$3" > $R.tmp ) && mv $R.tmp $R
+logger -t roam "Jellyfin: $1 requested"
+echo '{"ok":true}'

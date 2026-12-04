@@ -14,11 +14,6 @@ linked() { grep -qE 'PlexOnlineToken="[^"]+"' "$PREFS" 2>/dev/null; }
 # start only; after that an unused (expired) code must not keep an unlinked server running.
 wanted() { linked || { [[ ! -f $PREFS ]] && grep -qE '^PLEX_CLAIM=claim-' "$ENV" 2>/dev/null; }; }
 
-set_profiles() {   # set_profiles <value>
-	[[ -f $ENV ]] || return 0
-	if grep -q '^COMPOSE_PROFILES=' "$ENV"; then sed -i "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=$1/" "$ENV"
-	else echo "COMPOSE_PROFILES=$1" >> "$ENV"; fi
-}
 status() {   # status <state> [error]
 	[[ -d ${STATUS%/*} ]] && printf '{"state":"%s","error":"%s","time":%s}\n' "$1" "${2:-}" "$(date +%s)" > "$STATUS"
 	return 0
@@ -28,9 +23,9 @@ case "${1:-}" in
 state) wanted && echo on || echo off ;;
 '')
 	if wanted; then
-		set_profiles plex; status linked
+		/usr/local/lib/roam/apps-profile on plex; status linked
 	else
-		set_profiles ''; status off
+		/usr/local/lib/roam/apps-profile off plex; status off
 		# Installed before this rule: stop the unlinked server that is already running.
 		(cd $A && docker compose rm -sf plex) >/dev/null 2>&1
 	fi ;;

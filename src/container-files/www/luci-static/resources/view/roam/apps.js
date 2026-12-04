@@ -15,7 +15,10 @@ const MORE = {
 	         'First visit: RomM asks you to create its admin account.' ],
 	plex: [ 'Put movies, shows and music in media/Movies, media/TV Shows and media/Music on the Pi.',
 	        'Plex Media Server runs on the Pi: it holds your library and streams it to the Plex app on your phone, TV or laptop.',
-	        'Plex stays off until you link it to your Plex account (button below): an unlinked Plex server could be taken over by anyone who reaches it. Then add the libraries in Plex: Settings \u203a Libraries.' ]
+	        'Plex stays off until you link it to your Plex account (button below): an unlinked Plex server could be taken over by anyone who reaches it. Then add the libraries in Plex: Settings \u203a Libraries.' ],
+	jellyfin: [ 'Uses the same media folders as Plex (Movies, TV Shows, Music); Jellyfin only reads them.',
+	            'Off until you turn it on: you choose its admin account then, so nobody else can claim it. It runs without any online account.',
+	            'The Pi has no video encoder: files your device can play directly work best (for example H.264 or HEVC in MP4/MKV). Converting other files on the fly is slow.' ]
 };
 
 return view.extend({
@@ -64,6 +67,64 @@ return view.extend({
 		code.focus();
 	},
 
+	/* Turn Jellyfin on (the first time with a new admin account) or off. */
+	jellyfin(on, firstTime) {
+		const JF = '/usr/libexec/roam/jellyfin';
+		const run = (args, btn, err, label) => {
+			btn.disabled = true; btn.textContent = on ? 'Starting Jellyfin…' : 'Turning off…'; if (err) err.style.display = 'none';
+			const failed = (msg) => {
+				btn.disabled = false; btn.textContent = label;
+				if (err) { err.textContent = msg || 'That did not work.'; err.style.display = ''; } else rc.note(msg || 'That did not work.', 'warning');
+			};
+			/* The Pi starts Jellyfin and reports back (first start: a minute or two). */
+			const wait = (n) => L.resolveDefault(fs.exec_direct(JF, [ 'status' ], 'json'), {}).then((s) => {
+				if (s && s.state == (on ? 'on' : 'off')) {
+					ui.hideModal();
+					ui.addNotification(null, E('p', {}, [ on ? 'Jellyfin is running. Open it and sign in with the account you chose.' : 'Jellyfin is off.' ]), 'info');
+					return this.refresh && this.refresh();
+				}
+				if (s && s.state == 'failed') return failed(s.error);
+				if (n > 300) return failed('The Pi did not answer. Check that it is on, then try again.');
+				window.setTimeout(() => wait(n + 1), 3000);
+			});
+			L.resolveDefault(fs.exec_direct(JF, args, 'json'), { ok: false, error: 'The router could not pass the request on.' }).then((r) => {
+				if (r && r.ok) return wait(0);
+				failed(r && r.error);
+			});
+		};
+		if (!on) {
+			const btn = E('button', { 'class': 'btn cbi-button-negative' }, [ 'Turn off' ]);
+			btn.addEventListener('click', () => run([ 'off' ], btn, null, 'Turn off'));
+			return ui.showModal('Turn off Jellyfin?', [
+				E('p', {}, [ 'Jellyfin stops and frees its memory. Your libraries, watch history and account stay; turn it on again any time.' ]),
+				E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ', btn ])
+			]);
+		}
+		const err = E('div', { 'class': 'roam-drop-err', 'role': 'alert', 'style': 'display:none' });
+		const btn = E('button', { 'class': 'btn cbi-button-action' }, [ 'Turn on' ]);
+		if (!firstTime) {
+			btn.addEventListener('click', () => run([ 'on' ], btn, err, 'Turn on'));
+			return ui.showModal('Turn on Jellyfin', [ E('p', {}, [ 'Jellyfin starts with your libraries and account as you left them.' ]), err,
+				E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ', btn ]) ]);
+		}
+		const input = (type, ph) => E('input', { 'type': type, 'class': 'cbi-input-text', 'placeholder': ph, 'autocomplete': type == 'password' ? 'new-password' : 'off',
+			'spellcheck': 'false', 'style': 'width:100%;box-sizing:border-box;margin-bottom:8px' });
+		const user = input('text', 'User name'), pass = input('password', 'Password (8 or more characters)'), pass2 = input('password', 'Password again');
+		btn.addEventListener('click', () => {
+			const bad = (m) => { err.textContent = m; err.style.display = ''; };
+			if (!/^[A-Za-z0-9._@-]{1,32}$/.test(user.value)) return bad('User name: up to 32 letters, digits and . _ @ -');
+			if (pass.value.length < 8 || pass.value.length > 128) return bad('Password: 8 to 128 characters.');
+			if (pass.value != pass2.value) return bad('The two passwords are not the same.');
+			run([ 'on', user.value, pass.value ], btn, err, 'Turn on');
+		});
+		ui.showModal('Turn on Jellyfin', [
+			E('p', { 'class': 'roam-muted' }, [ 'Choose the account you will sign in to Jellyfin with. The router sets Jellyfin up with it before anyone else can reach it, and adds your Movies, TV Shows and Music folders. This takes a minute or two.' ]),
+			user, pass, pass2, err,
+			E('div', { 'class': 'right', 'style': 'margin-top:6px' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ', btn ])
+		]);
+		user.focus();
+	},
+
 	cards(st) {
 		const ip = apps.hostIP();
 		return E('div', { 'class': 'roam-grid' }, apps.APPS.map((a) => {
@@ -78,7 +139,13 @@ return view.extend({
 				actions: [
 					(a.id == 'plex' && st && st.plex_link != 'linking' && (st.plex_off || (st.plex && st.plex_claimed === false)))
 						? E('button', { 'class': 'btn cbi-button-action', 'click': () => this.linkPlex() }, [ 'Link your Plex account' ]) : '',
-					(a.id == 'plex' && st && st.plex_off) ? ''
+					(a.id == 'jellyfin' && st && st.jellyfin_state != 'starting' && apps.isOff(st, 'jellyfin'))
+						? E('button', { 'class': 'btn cbi-button-action', 'click': () => this.jellyfin(true, !st.jellyfin_setup) }, [ 'Turn on Jellyfin' ]) : '',
+					(a.id == 'jellyfin' && st && st.jellyfin)
+						? E('button', { 'class': 'btn cbi-button', 'click': () => this.jellyfin(false) }, [ 'Turn off' ]) : '',
+					st && st.jellyfin_state == 'failed' && a.id == 'jellyfin' && st.jellyfin_error
+						? E('p', { 'class': 'roam-small roam-drop-err', 'style': 'width:100%' }, [ 'Last attempt: ' + st.jellyfin_error ]) : '',
+					(a.id == 'plex' && st && st.plex_off) || (a.id == 'jellyfin' && st && !st.jellyfin) ? ''
 						: E('a', { 'class': 'btn ' + ((a.id == 'plex' && st && st.plex_claimed === false) ? 'cbi-button' : 'cbi-button-action'), 'href': a.url(), 'target': '_blank' }, [ 'Open ' + a.title ])
 				] });
 		}));

@@ -1,0 +1,9 @@
+[Unit]
+Description=Roam: watch for Jellyfin on/off requests from the router's Apps page
+
+[Path]
+PathExists=/var/lib/lxc/roam/rootfs/etc/roam-jellyfin-request
+Unit=roam-jellyfin.service
+
+[Install]
+WantedBy=multi-user.target

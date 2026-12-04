@@ -1,5 +1,6 @@
 # Roam apps (run on the Roam host next to the router container).
-# Reachable only from the router's own LAN: http://games.lan and http://plex.lan:32400/web
+# Reachable only from the router's own LAN: http://games.lan, http://plex.lan:32400/web
+# and http://jellyfin.lan:8096
 # Image versions are pinned (tested together); Dependabot proposes updates.
 name: roam-apps
 
@@ -59,3 +60,21 @@ services:
     volumes:
       - ${APPDATA}/plex:/config
       - ${MEDIA}:/media
+
+  jellyfin:
+    # Started only once the owner turned it on from the Apps page (COMPOSE_PROFILES has
+    # jellyfin; jellyfin-gate / jellyfin-setup): until its first-run setup is done, the
+    # first visitor could create the admin account. jellyfin-setup does that setup while
+    # Jellyfin is reachable from the host only (JELLYFIN_BIND=127.0.0.1).
+    profiles: [ jellyfin ]
+    image: jellyfin/jellyfin:12.4.20261026-211555@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${APPDATA}/jellyfin/config:/config
+      - ${APPDATA}/jellyfin/cache:/cache
+      - ${MEDIA}:/media:ro
+    ports:
+      - "${JELLYFIN_BIND:-${HOST_IP}}:8096:8096"

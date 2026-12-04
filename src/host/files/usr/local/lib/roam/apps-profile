@@ -1,0 +1,21 @@
+#!/bin/bash
+# Which optional apps docker compose starts: COMPOSE_PROFILES in /opt/roam-apps/.env, a
+# comma-separated list (plex, jellyfin). Each app's gate changes only its own entry.
+#   apps-profile on <name>     add it (keeping the others)
+#   apps-profile off <name>    remove it
+#   apps-profile has <name>    exit 0 if it is in the list
+ENV=/opt/roam-apps/.env
+cmd=${1:-}; name=${2:-}
+[[ $name =~ ^[a-z]+$ ]] || { echo "usage: apps-profile on|off|has <name>" >&2; exit 1; }
+[[ -f $ENV ]] || exit 0
+cur=$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENV" | tail -n 1)
+list=$(tr ',' '\n' <<<"$cur" | grep -vx -e '' -e "$name" | paste -sd, -)
+case "$cmd" in
+	has) tr ',' '\n' <<<"$cur" | grep -qx "$name"; exit ;;
+	on) list=${list:+$list,}$name ;;
+	off) ;;
+	*) echo "usage: apps-profile on|off|has <name>" >&2; exit 1 ;;
+esac
+[[ $list == "$cur" ]] && exit 0
+if grep -q '^COMPOSE_PROFILES=' "$ENV"; then sed -i "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=$list/" "$ENV"
+else echo "COMPOSE_PROFILES=$list" >> "$ENV"; fi

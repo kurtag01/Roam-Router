@@ -1,0 +1,97 @@
+#!/bin/bash
+# Turn Jellyfin on or off, asked for by the router's Apps page: it writes
+# /etc/roam-jellyfin-request inside the router (mode 600):
+#   line 1: on | off
+#   lines 2-3 (first time only): the admin account's name and password
+# The first time, Jellyfin starts reachable from this Pi only (127.0.0.1), its first-run
+# setup is done here with that account (no remote access, libraries Movies, TV Shows and
+# Music from the media folder, read-only), and only then is it opened to the router's LAN.
+# Result for the Apps page: /etc/roam-jellyfin-status inside the router.
+A=/opt/roam-apps; ENV=$A/.env; D=/var/lib/roam-apps/jellyfin
+R=/var/lib/lxc/roam/rootfs/etc; REQ=$R/roam-jellyfin-request
+J=http://127.0.0.1:8096
+AUTH='MediaBrowser Client="Roam", Device="Roam router", DeviceId="roam-jellyfin-setup", Version="1.0"'
+
+mapfile -t req < <(head -c 600 "$REQ" 2>/dev/null); rm -f "$REQ"
+action=${req[0]:-}; user=${req[1]:-}; pass=${req[2]:-}
+unset 'req'
+status() { printf '{"state":"%s","error":"%s","setup":%s,"time":%s}\n' "$1" "${2:-}" "$(set_up && echo true || echo false)" "$(date +%s)" > "$R/roam-jellyfin-status"; }
+compose() { (cd $A && docker compose "$@") >/dev/null 2>&1; }
+set_up() { grep -qs '<IsStartupWizardCompleted>true</IsStartupWizardCompleted>' "$D/config/config/system.xml"; }
+fail() {   # fail <message>: back to off (and a half-done first setup is wiped)
+	compose rm -sf jellyfin
+	/usr/local/lib/roam/apps-profile off jellyfin
+	set_up || rm -rf "$D/config" "$D/cache"
+	status failed "$1"; logger -t roam "Jellyfin: $1"; exit 0
+}
+api() { [[ $(curl -s -m 5 -o /dev/null -w '%{http_code}' "$J/System/Info/Public") == 200 ]] &&
+	[[ $(curl -s -m 5 -o /dev/null -w '%{http_code}' "$J/System/Endpoint") != 503 ]]; }
+# The API answers 503 while Jellyfin is still starting (its first start takes a minute or two).
+wait_api() { local i; for i in $(seq 1 150); do api && return 0; sleep 2; done; return 1; }
+post() {   # post <path> <json> [token]: HTTP status
+	curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+		-H "Authorization: $AUTH${3:+, Token=\"$3\"}" -d "$2" "$J$1"
+}
+json() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+
+[[ -f $ENV ]] || { status failed 'The apps are not installed on this Pi.'; exit 0; }
+
+if [[ $action == off ]]; then
+	touch "$D/off" 2>/dev/null
+	compose rm -sf jellyfin
+	/usr/local/lib/roam/apps-profile off jellyfin
+	status off; logger -t roam "Jellyfin turned off"
+	exit 0
+fi
+[[ $action == on ]] || { status failed 'Unknown request.'; exit 0; }
+
+status starting
+PUID=$(sed -n 's/^PUID=//p' "$ENV"); PGID=$(sed -n 's/^PGID=//p' "$ENV")
+mkdir -p "$D/config" "$D/cache"; chown "${PUID:-1000}:${PGID:-1000}" "$D" "$D/config" "$D/cache"
+rm -f "$D/off"
+
+if ! set_up; then
+	# The router checks these too; check again here (they go into JSON).
+	[[ $user =~ ^[A-Za-z0-9._@-]{1,32}$ ]] || fail 'Choose a user name of up to 32 letters, digits and . _ @ -'
+	(( ${#pass} >= 8 && ${#pass} <= 128 )) || fail 'Choose a password of 8 to 128 characters.'
+	[[ $pass =~ [[:cntrl:]] ]] && fail 'The password cannot contain control characters.'
+	find "$D/config" "$D/cache" -mindepth 1 -delete
+	# First start reachable from this Pi only, until the admin account exists.
+	JELLYFIN_BIND=127.0.0.1 compose up -d --force-recreate jellyfin || fail 'Jellyfin could not be started on the Pi.'
+	wait_api || fail 'Jellyfin did not start on the Pi. Try again in a few minutes.'
+	for i in $(seq 1 60); do [[ $(curl -s -m 5 -o /dev/null -w '%{http_code}' "$J/Startup/Configuration") == 200 ]] && break; sleep 2; done
+	[[ $(post /Startup/Configuration '{"ServerName":"Roam","UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}') == 204 ]] ||
+		fail 'Jellyfin did not accept its first-run settings.'
+	curl -s -m 10 -o /dev/null "$J/Startup/User"   # (creates the first user, which gets the name below)
+	[[ $(post /Startup/User "{\"Name\":$(json "$user"),\"Password\":$(json "$pass")}") == 204 ]] ||
+		fail 'Jellyfin did not accept the user name or password.'
+	post /Startup/RemoteAccess '{"EnableRemoteAccess":false}' >/dev/null
+	[[ $(post /Startup/Complete '') == 204 ]] || fail 'Jellyfin could not finish its first-run setup.'
+	# Libraries from the media folder (the same one Plex uses).
+	tok=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: $AUTH" \
+		-d "{\"Username\":$(json "$user"),\"Pw\":$(json "$pass")}" "$J/Users/AuthenticateByName" |
+		python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read().decode("utf-8-sig")).get("AccessToken",""))' 2>/dev/null)
+	unset pass
+	if [[ -n $tok ]]; then
+		for l in "Movies:movies:/media/Movies" "TV Shows:tvshows:/media/TV Shows" "Music:music:/media/Music"; do
+			IFS=: read -r n t p <<<"$l"
+			curl -s -m 30 -o /dev/null -G -X POST -H 'Content-Type: application/json' -H "Authorization: $AUTH, Token=\"$tok\"" \
+				--data-urlencode "name=$n" --data-urlencode "collectionType=$t" --data-urlencode "paths=$p" \
+				--data-urlencode 'refreshLibrary=true' -d '{}' "$J/Library/VirtualFolders"
+		done
+		curl -s -m 10 -o /dev/null -X POST -H "Authorization: $AUTH, Token=\"$tok\"" "$J/Sessions/Logout"
+	else
+		logger -t roam "Jellyfin: set up, but the libraries could not be added (add them in Jellyfin's dashboard)"
+	fi
+	set_up || fail 'Jellyfin could not finish its first-run setup.'
+	logger -t roam "Jellyfin set up with its admin account"
+fi
+
+# Now open to the router's LAN (HOST_IP only).
+/usr/local/lib/roam/apps-profile on jellyfin
+compose up -d --force-recreate jellyfin || fail 'Jellyfin could not be started on the Pi.'
+HIP=$(sed -n 's/^HOST_IP=//p' "$ENV"); J=http://${HIP:-192.168.8.2}:8096
+wait_api || fail 'Jellyfin did not start on the Pi. Try again in a few minutes.'
+status on
+logger -t roam "Jellyfin turned on"
+exit 0

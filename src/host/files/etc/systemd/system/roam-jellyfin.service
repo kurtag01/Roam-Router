@@ -1,0 +1,10 @@
+[Unit]
+Description=Roam: turn Jellyfin on (first time: create its admin account) or off
+After=roam-apps.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/roam/jellyfin-setup
+# A request that fails must not re-trigger the path unit in a loop.
+ExecStopPost=/bin/rm -f /var/lib/lxc/roam/rootfs/etc/roam-jellyfin-request
+TimeoutStartSec=12min

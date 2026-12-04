@@ -126,6 +126,9 @@
     "/usr/libexec/roam/plex-claim": [
      "exec"
     ],
+    "/usr/libexec/roam/jellyfin": [
+     "exec"
+    ],
     "/usr/libexec/roam/update": [
      "exec"
     ],

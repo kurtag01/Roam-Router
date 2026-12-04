@@ -53,7 +53,7 @@ fi
 
 if [[ $MODE == host-image ]]; then
   # Ready-to-flash Raspberry Pi OS Lite (64-bit) image with the Roam host preinstalled:
-  # router container + RomM + Plex install themselves at first boot, no Internet needed.
+  # router container + RomM + Plex + Jellyfin install themselves at first boot, no Internet needed.
   # Needs Docker (any user in the "docker" group); run ct-arm64 + host-bundle first.
   PIOS_URL="https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-$PIOS_RELEASE/$PIOS_FILE"
   PI="$WORK/pi-os"; mkdir -p "$PI"

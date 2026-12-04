@@ -1,4 +1,4 @@
-# Proposes updates for the pinned app images (RomM, MariaDB, Plex) and for the actions.
+# Proposes updates for the pinned app images (RomM, MariaDB, Plex, Jellyfin) and for the actions.
 # Each update arrives as a pull request; the Build workflow builds it, you test, then merge.
 version: 2
 updates:

@@ -12,6 +12,7 @@
 #   --start     start the router right away, then the apps (no reboot)
 # Addresses:
 #   router  http://192.168.8.1      games  http://games.lan     plex  http://plex.lan:32400/web
+#   jellyfin  http://jellyfin.lan:8096 (off until turned on from the router's Apps page)
 #   the Pi itself (SSH)  192.168.8.2
 set -euo pipefail
 
@@ -80,7 +81,8 @@ cp -r "$HERE/files/." /
 sed -i "s/@ETH@/$ETH/g" /etc/NetworkManager/conf.d/90-roam.conf
 chmod 755 /usr/local/lib/roam/lxc-start-host /usr/local/lib/roam/lxc-stop-host /usr/local/lib/roam/host-link /usr/local/lib/roam/roam-hotplug \
 	/usr/local/lib/roam/clock-jump /usr/local/lib/roam/roam-update /usr/local/lib/roam/apps-images \
-	/usr/local/lib/roam/plex-gate /usr/local/lib/roam/plex-link
+	/usr/local/lib/roam/plex-gate /usr/local/lib/roam/plex-link /usr/local/lib/roam/apps-profile \
+	/usr/local/lib/roam/jellyfin-gate /usr/local/lib/roam/jellyfin-setup
 # Settings the updater (roam-update) reuses; other lines (e.g. ROAM_UPDATE_BASE) are kept.
 mkdir -p /etc/roam
 { grep -vE '^(ETH|APPS)=' /etc/roam/host.conf 2>/dev/null || true; echo "ETH=$ETH"; echo "APPS=$APPS"; } > /etc/roam/host.conf.new
@@ -132,8 +134,8 @@ if (( APPS )); then
 	chown -R "$PUID:$PGID" "$STORE/media" "$STORE/games" 2>/dev/null || true
 
 	A=/opt/roam-apps; D=/var/lib/roam-apps
-	mkdir -p $A $D/plex $D/romm-db $D/romm/resources $D/romm/redis $D/romm/config
-	chown -R "$PUID:$PGID" $D/plex
+	mkdir -p $A $D/plex $D/romm-db $D/romm/resources $D/romm/redis $D/romm/config $D/jellyfin/config $D/jellyfin/cache
+	chown -R "$PUID:$PGID" $D/plex $D/jellyfin
 	cp "$HERE/apps/compose.yml" $A/compose.yml
 	if [[ ! -f $A/.env ]]; then
 		cat > $A/.env <<EOT
@@ -148,7 +150,8 @@ DB_PASSWORD=$(openssl rand -hex 16)
 DB_ROOT_PASSWORD=$(openssl rand -hex 16)
 ROMM_SECRET=$(openssl rand -hex 32)
 PLEX_CLAIM=$PLEX_CLAIM
-# Plex starts only once linked to a Plex account (usr/local/lib/roam/plex-gate).
+# Plex starts only once linked to a Plex account, Jellyfin once turned on and set up
+# (usr/local/lib/roam/plex-gate, jellyfin-gate).
 COMPOSE_PROFILES=
 EOT
 		chmod 600 $A/.env
@@ -166,7 +169,7 @@ EOT
 	fi
 	cat > /etc/systemd/system/roam-apps.service <<EOT
 [Unit]
-Description=Roam apps (RomM, Plex)
+Description=Roam apps (RomM, Plex, Jellyfin)
 After=roam-router.service docker.service
 Requires=docker.service
 
@@ -206,7 +209,7 @@ init_romm_db() {
 
 systemctl daemon-reload
 systemctl enable roam-router.service roam-update.path >/dev/null
-(( APPS )) && systemctl enable docker.service roam-apps.service roam-plex.path roam-clock-jump.service roam-clock-jump.timer >/dev/null
+(( APPS )) && systemctl enable docker.service roam-apps.service roam-plex.path roam-jellyfin.path roam-clock-jump.service roam-clock-jump.timer >/dev/null
 if (( APPS )); then
 	progress "setting up the game library database"
 	init_romm_db
@@ -233,6 +236,7 @@ After the reboot the Pi is the router. Connect to its Wi-Fi (or Ethernet port), 
   router   http://192.168.8.1
   games    http://games.lan          (RomM; create the admin account on first visit)
   plex     http://plex.lan:32400/web
+  jellyfin http://jellyfin.lan:8096   (turn it on in the router's Apps page)
   Pi (SSH) ssh $OWNER@192.168.8.2
 If the router fails to start, the Ethernet port returns to Pi OS (DHCP) for repairs.
 EOT

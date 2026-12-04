@@ -94,7 +94,7 @@ return view.extend({
 					'The Pi downloads the new router and apps first, while you still have Internet.',
 					'It then restarts the router with the new version and your settings (Wi-Fi goes away for 1 to 2 minutes).',
 					'If the new router does not come up, the Pi puts the current version back automatically.',
-					'Games and Plex keep their libraries; they restart briefly if their versions change.'
+					'Games, Plex and Jellyfin keep their libraries; they restart briefly if their versions change.'
 				] : [
 					'The router downloads the update and checks its signature and checksum before changing anything.',
 					'It then writes the new firmware and restarts (about 2 minutes). Your settings are kept.',

@@ -6,7 +6,7 @@ The full OpenWrt interface (LuCI) is still there,
 under **Advanced Settings** in the sidebar.
 
 **Download:** the newest images are on the [Releases page](https://github.com/kurtag01/Roam-Router/releases/latest):
-- `roam-host-pi4-<version>.img.xz`: Pi 4 or Pi 5 as router **plus Games (RomM) and Plex**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
+- `roam-host-pi4-<version>.img.xz`: Pi 4 or Pi 5 as router **plus Games (RomM), Plex and Jellyfin**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
 - `roam-<version>-rpi5-factory.img.gz`: Pi 5 as a router only. Flash to an SD card. See [Raspberry Pi 5](#raspberry-pi-5).
 - `roam-<version>-rpi4-factory.img.gz`: Pi 4 as a router only. Flash to an SD card.
 - `roam-<version>-rpi3-factory.img.gz`: Pi 3 as a router only. Flash to an SD card. See [Supported boards](#supported-boards).
@@ -46,6 +46,7 @@ broadcasting on 5 GHz:
 Tested on a **Pi 5 4 GB** (2026-12-01/02) with an official-spec 5 V / 5 A power supply (a weaker one caused under-voltage and hangs):
 - **Router only** (`rpi5` image): first start, Ethernet, Repeater, WireGuard VPN, and restoring the settings of a Pi 4 all worked.
 - **Router + Games + Plex** (host image): the router container, Repeater, VPN, RomM and Plex all worked. The image sets what the Pi 5 needs automatically: the 4 KB-page kernel (`kernel=kernel8.img`; OpenWrt does not run on the Pi 5's default 16 KB-page kernel) and the PCIe connector.
+- **Jellyfin** (host image, 2026-12-04): turned on from the Apps page with a new account (up in about 25 s); the account, the three libraries and LAN-only listening checked; while it set up and restarted, it wasn't reachable from the LAN, and attempts from the LAN to create an account were refused. Off, on again and restarts of the apps kept the chosen state.
 - **Your own Wi-Fi needs a USB Wi-Fi adapter** (see [USB Wi-Fi adapters](#usb-wi-fi-adapters)), as on the Pi 4: the built-in radio only joins networks. Tested 2026-12-04: with both jobs on the built-in radio the access point never started, or the chip dropped the hotel connection when it did.
 
 **PCIe HATs** (for example a HAT with a 2.5 Gb Ethernet port and an M.2 Wi-Fi slot): the `rpi5` image switches on the PCIe connector (`dtparam=pciex1`) and includes drivers for Realtek 2.5 Gb Ethernet (r8169) and for MediaTek (MT7915/MT7916/MT7921/MT7922), Intel (iwlwifi), Qualcomm (ath9k/ath10k) and Realtek (rtw88) Wi-Fi cards. If a 2.5 Gb port is found at the first start, it becomes the Internet port and the built-in port stays on your network.
@@ -152,6 +153,7 @@ Adapters with the same chip should behave the same. **Swapping adapters while th
 - Rollback protection: changes made in the interface roll back automatically if they make the router unreachable.
 - Wi-Fi is off until the owner sets it up, and never broadcasts with a shared default password (see First start).
 - Roam host: Plex is installed but **stays off until it is linked to your Plex account**. An unlinked Plex server can be claimed by anyone who reaches it.
+- Roam host: Jellyfin is installed but **stays off until you turn it on** on the Apps page, which asks for its admin account. The Pi does Jellyfin's first-run setup while Jellyfin is reachable from the Pi only, and opens it to your network afterwards, so nobody else can create the admin account first.
 - Security fixes ahead of OpenWrt releases: when OpenWrt has fixed a package on its branch but not yet in a release, Roam builds the fixed package itself (currently Mbed TLS 3.6.8). The router also drops TCP packets with IPv4 options addressed to itself, which blocks the Linux TCP flaw CVE-2026-98432 until OpenWrt ships a fixed kernel.
 - Roam host: Debian and Raspberry Pi OS updates install automatically every day. If one needs a restart (a new kernel), the Pi restarts at 4 a.m. in the router's time zone (set it under System), and the router and Wi-Fi are down for about 2 minutes.
 - Roam host: if the router container stops, the Pi takes the Ethernet port back (DHCP) so you can repair it. On that port a firewall then allows only SSH (key only), so Plex, RomM and the rest can't be reached from that network.
@@ -457,6 +459,7 @@ Routers update only from **this project's GitHub releases**, never straight from
 | LXC, Docker, `iw`, `usbmuxd` and other host tools | Raspberry Pi OS package sources (Debian and Raspberry Pi); newest at build time, so two builds can differ slightly | Signatures of those sources |
 | RomM, MariaDB | Docker Hub (`rommapp/romm`, `mariadb`) | Digest pinned in `src/host/apps/compose.yml` |
 | Plex (closed source) | LinuxServer.io (`lscr.io/linuxserver/plex`) | Digest pinned in `src/host/apps/compose.yml` |
+| Jellyfin | Docker Hub (`jellyfin/jellyfin`, the official image) | Digest pinned in `src/host/apps/compose.yml` |
 
 **Downloaded while running:** blocklists (Adblock: HaGeZi; banIP: the lists you choose), which are data and not programs, and Roam updates from this project's GitHub releases (see Updates).
 
@@ -496,9 +499,10 @@ Instead of the standalone image, a Pi 4 or Pi 5 can run **Raspberry Pi OS (64-bi
 | Router | http://192.168.8.1 |
 | Games (RomM, play in the browser) | http://games.lan (or http://192.168.8.2) |
 | Plex | http://plex.lan:32400/web |
+| Jellyfin (off until turned on) | http://jellyfin.lan:8096 |
 | The Pi itself (SSH) | 192.168.8.2 |
 
-The router's **Dashboard** gets an **Apps** card showing whether Games and Plex are running, with their addresses and buttons to open them. The sidebar's **Apps** page has the details: where to put ROMs and media, and what to do on the first visit. The router itself checks the status (`/usr/libexec/roam/app-status`), so it works over HTTPS and from any device.
+The router's **Dashboard** gets an **Apps** card showing whether Games, Plex and Jellyfin are running (apps you left off don't count as missing), with their addresses and buttons to open them. The sidebar's **Apps** page has the details: where to put ROMs and media, and what to do on the first visit. The router itself checks the status (`/usr/libexec/roam/app-status`), so it works over HTTPS and from any device.
 
 ## How it fits together
 
@@ -507,7 +511,8 @@ The router's **Dashboard** gets an **Apps** card showing whether Games and Plex 
  phone (USB tether) ──────────┤   OpenWrt container      ├─ eth0 (LAN port)
                               │   192.168.8.1            └─ lanhost ═══ rhost (Pi OS, 192.168.8.2)
                                                                           ├─ RomM  :80
-                                                                          └─ Plex  :32400
+                                                                          ├─ Plex  :32400
+                                                                          └─ Jellyfin :8096
 ```
 
 - **The host is a LAN client.** Its internet goes through the router, so the router's firewall, VPN, kill switch and encrypted DNS also cover the Pi and its apps.
@@ -519,18 +524,19 @@ The router's **Dashboard** gets an **Apps** card showing whether Games and Plex 
 
 ## Ready-to-flash image (easiest)
 
-`output/roam-host-pi4-<date>.img.xz` (for the Pi 4 and the Pi 5, despite its name) is Raspberry Pi OS Lite (64-bit, trixie) with everything bundled: the router, RomM, Plex and all the packages they need. It needs no Internet to set up.
+`output/roam-host-pi4-<date>.img.xz` (for the Pi 4 and the Pi 5, despite its name) is Raspberry Pi OS Lite (64-bit, trixie) with everything bundled: the router, RomM, Plex, Jellyfin and all the packages they need. It needs no Internet to set up.
 
 1. **Flash it** to an SD card of 8 GB or more. In Raspberry Pi Imager choose "Use custom" (or use `xz -dc … | sudo dd of=/dev/sdX bs=4M`). Don't apply OS customisation: the image already has cloud-init settings on the boot partition (`user-data`: user `roam`, hostname `roam-host`, SSH by key only). **For SSH access, add your public key to `user-data` on the boot partition before the first boot** (instructions are in the file); then `ssh roam@192.168.8.2`. Builds use `src/host-image/boot/user-data` if you create one (it is not in git, since it holds your key), otherwise the template `user-data.example`.
 2. **Boot the Pi.** The first start takes about 5–10 minutes:
    1. The SD card's root partition is expanded.
    2. The bundled packages are installed.
    3. **The router starts.** http://192.168.8.1 works from a device plugged into the Ethernet port. Wi-Fi stays off until you set it up there (see First start).
-   4. The app images are loaded, and RomM starts. Plex is installed but stays off until you link it (step 4).
+   4. The app images are loaded, and RomM starts. Plex and Jellyfin are installed but stay off until you link or turn them on (steps 4 and 5).
 
    While this runs, the router's Dashboard shows **"Setting up"** with the current step. The log is in `/var/log/roam-firstboot.log`. If something fails, the setup runs again at the next boot.
 3. **Optional:** options for `install.sh` can go in `roam-options.txt` on the boot partition, on one line, e.g. `--plex-claim claim-xxxx`.
 4. **Link Plex to your Plex account** (once): Apps › Plex › **Link your Plex account**. Get a code at https://plex.tv/claim (valid 4 minutes), paste it, and the Pi starts Plex and links it (the first start takes a minute or two); then add libraries in Plex. Until then Plex shows **Off until linked** and isn't running: an unlinked Plex server can be taken over by anyone who reaches it. If linking fails, Plex is stopped again.
+5. **Jellyfin (optional):** Apps › Jellyfin › **Turn on Jellyfin**, then choose a user name and password. In about half a minute the Pi sets Jellyfin up with that account (remote access off) and adds Movies, TV Shows and Music libraries from the same media folders Plex uses (read-only). Sign in at http://jellyfin.lan:8096 or with the Jellyfin app. Unlike Plex it needs no online account and works with no Internet at all. **Turn off** stops it and frees its memory (about 200–400 MB); the account and libraries stay. To start over with a new account: `sudo systemctl stop roam-apps && sudo find /var/lib/roam-apps/jellyfin -mindepth 2 -delete && sudo systemctl start roam-apps`.
 
 **If Games stays "Starting / stopped"** while Plex runs (an image built before 26 Nov 2026), the game database's one-time setup timed out. If you haven't created a RomM account yet, reset it on the Pi: `sudo systemctl stop roam-apps && sudo find /var/lib/roam-apps/romm-db -mindepth 1 -delete && sudo systemctl start roam-apps`, then allow about 3 minutes. Newer images set up and check the database before starting the apps.
 
@@ -577,5 +583,5 @@ Build it with `./build.sh ct-arm64 && ./build.sh host-bundle && ./build.sh host-
 - **Watchdog fix found in the VM:** OpenWrt's procd grabbed the host's hardware watchdog, so the VM hard-reset about 30 s after the router stopped. The container is now denied `/dev/watchdog` (`lxc.cgroup2.devices.deny = c 10:130`). On a Pi, Pi OS's systemd holds the watchdog anyway.
 
 **Limits:**
-- **Plex transcoding:** the Pi 4 can't hardware-transcode for Plex. Direct play is fine; software transcoding manages about one 1080p stream.
+- **Plex and Jellyfin transcoding:** the Pi 4 and Pi 5 can't hardware-encode video for them. Direct play is fine; software transcoding manages about one 1080p stream.
 - **Firmware upgrades:** use the router's **Updates** page (the stock firmware-flash page doesn't apply to the container). `install.sh` on an existing installation keeps the current router; it does not upgrade it.

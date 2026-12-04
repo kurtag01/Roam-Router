@@ -6,7 +6,7 @@ pieces:
 | What | Where |
 |---|---|
 | Versions (Roam, OpenWrt, Raspberry Pi OS and its checksum) | `versions.env` |
-| App image versions (RomM, MariaDB, Plex) | `src/host/apps/compose.yml` (pinned by version and digest) |
+| App image versions (RomM, MariaDB, Plex, Jellyfin) | `src/host/apps/compose.yml` (pinned by version and digest) |
 | Builds, signs and drafts releases | `.github/workflows/build.yml` |
 | Weekly check for OpenWrt service releases | `.github/workflows/watch-openwrt.yml` |
 | App and GitHub Actions update proposals | `.github/dependabot.yml` |
@@ -37,7 +37,7 @@ pieces:
    everything; test images (standalone routers) are attached to the run for 7 days.
 3. **Test on real hardware** before merging, at least:
    - flash the standalone image or the host image on a spare SD card, run the first
-     start (password page, Wi-Fi, Repeater, VPN, Games, Plex);
+     start (password page, Wi-Fi, Repeater, VPN, Games, Plex, Jellyfin);
    - flash the Pi 3 image on a Pi 3 (first start, Wi-Fi, Repeater) when the release
      changes the router's packages, drivers or Wi-Fi setup;
    - an **update from the current release** with settings (point a test router at the

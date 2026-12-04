@@ -15,7 +15,10 @@ const APPS = [
 	  text: 'Your game library. Open it on any phone, tablet or laptop connected to this router and play right in the browser (keyboard, touch, or a controller paired with that device).' },
 	{ id: 'plex', icon: 'plex', title: 'Plex', name: 'Plex Media Server',
 	  url: () => 'http://plex.lan:32400/web', alt: (ip) => 'http://' + ip + ':32400/web',
-	  text: 'Movies, TV and music from the "media" folder. Use the Plex app or a browser on any device connected to this router.' }
+	  text: 'Movies, TV and music from the "media" folder. Use the Plex app or a browser on any device connected to this router.' },
+	{ id: 'jellyfin', icon: 'film', title: 'Jellyfin', name: 'Jellyfin media server',
+	  url: () => 'http://jellyfin.lan:8096/', alt: (ip) => 'http://' + ip + ':8096/',
+	  text: 'The same "media" folder, without an online account: works with no Internet at all. Use the Jellyfin app or a browser on any device connected to this router.' }
 ];
 
 return baseclass.extend({
@@ -29,7 +32,7 @@ return baseclass.extend({
 		return uci.get('roam', 'main', 'host_ip') || '192.168.8.2';
 	},
 
-	/* -> { host: bool, games: bool, plex: bool, setup: 'text while the host is still setting up' } */
+	/* -> { host: bool, games: bool, plex: bool, jellyfin: bool, jellyfin_state, setup: 'text while the host is still setting up' } */
 	status() {
 		return L.resolveDefault(fs.exec_direct('/usr/libexec/roam/app-status', [], 'json'), null)
 			.then((s) => s || { error: true });
@@ -41,6 +44,8 @@ return baseclass.extend({
 		if (id == 'plex' && st.plex_link == 'linking') return [ 'Linking…', 'warn' ];
 		if (id == 'plex' && st.plex_off) return [ 'Off until linked', '' ];
 		if (id == 'plex' && st.plex && st.plex_claimed === false) return [ 'Not linked', 'warn' ];
+		if (id == 'jellyfin' && st.jellyfin_state == 'starting') return [ 'Starting…', 'warn' ];
+		if (id == 'jellyfin' && !st.jellyfin && (st.jellyfin_state == 'off' || st.jellyfin_state == 'failed' || st.jellyfin_state == 'unknown')) return [ 'Off', '' ];
 		if (st[id]) return [ 'Running', 'ok' ];
 		if (st.setup) return [ 'Setting up', 'warn' ];
 		if (st.error || !st.host) return [ 'Host offline', 'bad' ];
@@ -64,12 +69,18 @@ return baseclass.extend({
 		}));
 	},
 
+	/* Apps the owner left off (Plex not linked, Jellyfin not turned on) are not "missing". */
+	isOff(st, id) {
+		return !!st && ((id == 'plex' && st.plex_off) || (id == 'jellyfin' && this.pill(st, id)[0] == 'Off'));
+	},
+
 	/* Dashboard card. */
 	card(st) {
-		const n = st ? APPS.filter((a) => st[a.id]).length : 0;
+		const used = st ? APPS.filter((a) => !this.isOff(st, a.id)) : APPS;
+		const n = st ? used.filter((a) => st[a.id]).length : 0;
 		return rc.card({ icon: 'games', title: 'Apps', off: !n,
-			pill: !st ? 'Checking…' : (n == APPS.length ? 'All running' : (st.setup ? 'Setting up' : n + ' of ' + APPS.length + ' running')),
-			pillClass: !st ? '' : (n == APPS.length ? 'ok' : 'warn'),
+			pill: !st ? 'Checking…' : (n == used.length ? 'All running' : (st.setup ? 'Setting up' : n + ' of ' + used.length + ' running')),
+			pillClass: !st ? '' : (n == used.length ? 'ok' : 'warn'),
 			body: [
 				this.list(st),
 				st && st.setup ? E('p', { 'class': 'roam-muted roam-small', 'style': 'margin:10px 0 0' }, [ 'First start: ' + st.setup ]) : '',
