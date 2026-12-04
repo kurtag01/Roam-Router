@@ -206,6 +206,11 @@ return view.extend({
 			return rc.card({ icon: 'repeater', title: 'Repeater', off: true, pill: 'No radio', pillClass: 'warn', body: [
 				E('p', { 'class': 'roam-muted' }, [ 'No Wi-Fi radio is set up yet. If you just plugged in a USB adapter, give it a minute, then reload. Radios can be assigned on the Wireless page.' ]) ] });
 
+		/* Pi Zero 2 W / 3A+ without a USB adapter: the built-in Wi-Fi only broadcasts. */
+		if (rc.noConnectRadio())
+			return rc.card({ icon: 'repeater', title: 'Repeater', off: true, pill: 'No adapter', pillClass: 'warn', body: [
+				E('p', { 'class': 'roam-muted' }, [ 'Plug in a USB Wi-Fi adapter to connect this router to a Wi-Fi network. On this Pi the built-in Wi-Fi broadcasts your network and cannot connect to another one at the same time. Give the adapter a minute, then reload this page.' ]) ] });
+
 		const radio = s.device;
 		const st = this.repeaterState(nets, wifis);
 		const enabled = st.enabled;

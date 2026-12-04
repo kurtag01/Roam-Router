@@ -7,6 +7,13 @@
 #   radios boot          after start-up: the access point's adapter was swapped while the
 #                        router was off (called by wifi-setup)
 #   radios aplimits      JSON {"<radio>": <networks it can broadcast at once>, ...}
+#   radios role          what the Pi's built-in Wi-Fi does on this board: sta or ap
+#   radios roles         make the radios keep to their roles (see builtin_role); exit 0
+#                        if something was changed
+#   radios countries     give radios without a country (00) the access point's one;
+#                        exit 0 if something was changed
+#   radios check         watchdog (cron, every minute): a broadcast network the router
+#                        counts as running but that is not on the air is restarted
 
 . /lib/functions.sh
 
@@ -65,6 +72,23 @@ can_ap() {
 	p=$(phy_of "$1") || return 1
 	[ "$(aplimit "$p")" -gt 0 ]
 }
+
+# The Pi's built-in Wi-Fi (Broadcom, on the SD/MMC bus) cannot reliably broadcast and
+# connect to a network at the same time (seen on the Pi 5: the access point never came up
+# next to the uplink, or the uplink was dropped when it did). So it does one job only:
+#  - boards with an Ethernet port (Pi 3, 4, 5, Compute Modules): it only connects to
+#    networks (Repeater); a USB adapter broadcasts. No adapter: no Wi-Fi network (Ethernet).
+#  - Pi Zero 2 W and 3A+ (no Ethernet port: Wi-Fi is the way in): it only broadcasts; a
+#    USB adapter connects to networks.
+# USB adapters and PCIe cards can do both jobs.
+builtin_role() {
+	case "$(cat /proc/device-tree/model 2>/dev/null)" in *Zero*|*'Model A'*) echo ap ;; *) echo sta ;; esac
+}
+ROLE=$(builtin_role)
+is_builtin() { case "$(uci -q get wireless.$1.path)" in *mmc*) return 0 ;; esac; return 1; }
+may_ap() { ! is_builtin "$1" || [ "$ROLE" = ap ]; }
+may_sta() { ! is_builtin "$1" || [ "$ROLE" = sta ]; }
+iface_on() { [ "$(uci -q get wireless.$1)" = wifi-iface ] && [ "$(uci -q get wireless.$1.disabled)" != 1 ]; }
 
 # mode_fits <best mode family of the adapter> <htmode>
 mode_fits() {
@@ -127,8 +151,8 @@ fit() {
 	logger -t roam "$r: settings changed to fit this Wi-Fi adapter ($band, $mode)"
 }
 
-adopt() {   # adopt <radio>: the access point moves to this radio (its own adapter is gone)
-	local new=$1 old r
+adopt() {   # adopt <radio> [why]: the access point moves to this radio
+	local new=$1 why=${2:-its own adapter is gone} old r
 	old=$(uci -q get wireless.ap.device)
 	for r in ap guest iot; do uci -q get wireless.$r >/dev/null && uci set wireless.$r.device="$new"; done
 	uci set wireless.$new.disabled='0'
@@ -140,10 +164,13 @@ adopt() {   # adopt <radio>: the access point moves to this radio (its own adapt
 		5g) uci set wireless.$new.channel='36' ;;
 		2g) uci set wireless.$new.channel='6' ;;
 	esac
+	# Networks turned off only because there was no radio to broadcast them (roles).
+	for r in $(uci -q get roam.main.ap_noradio); do uci set wireless.$r.disabled='0'; done
 	uci commit wireless
 	fit "$new"
+	uci -q delete roam.main.ap_noradio
 	uci set roam.main.ap_radio="$new"; uci commit roam
-	logger -t roam "access point moved from $old to the new adapter ($new)"
+	logger -t roam "access point moved from $old to the adapter $new ($why)"
 }
 
 # A network the adapter can't carry (it broadcasts fewer networks at once than are turned
@@ -160,16 +187,127 @@ one_network() {   # one_network <phy of the access point>
 	uci commit wireless
 }
 
-# spare [preferred]: a USB radio that can broadcast and is not the one used for the uplink.
+# countries: one country for every radio. The regulatory domain is the device's anyway,
+# and OpenWrt's hostapd setup (device_country_code in /usr/share/ucode/wifi/hostapd.uc)
+# writes the country of the LAST radio that has one into every access point's
+# configuration: an adapter added later, still at "00", made it invalid ("Invalid
+# country_code '00'") and the access point never started. Returns 0 if it changed one.
+countries() {
+	local cc r changed=1
+	cc=$(uci -q get wireless.$(uci -q get wireless.ap.device).country)
+	case "$cc" in ''|00) cc=$(for r in $(radio_names); do uci -q get wireless.$r.country; done | grep -vx '00' | head -1) ;; esac
+	[ -n "$cc" ] || return 1   # (none set yet: wifi-setup decides)
+	for r in $(radio_names); do
+		case "$(uci -q get wireless.$r.country)" in
+			''|00) uci set wireless.$r.country="$cc"; changed=0
+				logger -t roam "$r: country set to $cc, as the other radios" ;;
+		esac
+	done
+	[ $changed = 0 ] && uci commit wireless
+	return $changed
+}
+
+# shares_uplink: one radio both broadcasts and connects to the Internet, and the owner did
+# not choose that on the Wireless page (roam.main.share_radio). Doing both on one channel
+# is slow, and some chips (the Pi's built-in Wi-Fi) sometimes fail to start the access
+# point next to the uplink at all: a second adapter that can broadcast takes it over.
+shares_uplink() {
+	local ap
+	ap=$(uci -q get wireless.ap.device)
+	[ -n "$ap" ] && [ "$ap" = "$(uci -q get wireless.wwan.device)" ] &&
+		[ "$(uci -q get roam.main.share_radio)" != 1 ]
+}
+
+# settle: wait until the number of radios has not changed for 6 seconds (max ~40 s; USB
+# adapters finish probing a few seconds after the start)
+settle() {
+	local last=-1 stable=0 n=0 c
+	while [ $n -lt 40 ]; do
+		c=$(ls /sys/class/ieee80211 2>/dev/null | wc -l)
+		if [ "$c" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
+		last=$c
+		[ "$c" -gt 0 ] && [ $stable -ge 6 ] && return 0
+		sleep 1; n=$((n + 1))
+	done
+}
+
+# spare [preferred]: an adapter (USB or PCIe, not the built-in Wi-Fi) that can broadcast
+# and is not the one used for the uplink.
 spare() {
 	local r sta
 	sta=$(uci -q get wireless.wwan.device)
 	for r in $1 $(radio_names); do
 		[ "$r" != "$sta" ] || continue
-		case "$(uci -q get wireless.$r.path)" in *usb*) ;; *) continue ;; esac
+		is_builtin "$r" && continue
 		can_ap "$r" && { echo "$r"; return 0; }
 	done
 	return 1
+}
+
+# sta_spare [preferred]: a radio present that may connect to networks and does not
+# broadcast (the uplink's radio when the built-in Wi-Fi only broadcasts).
+sta_spare() {
+	local r ap
+	ap=$(uci -q get wireless.ap.device)
+	for r in $1 $(radio_names); do
+		[ "$r" != "$ap" ] && may_sta "$r" && phy_of "$r" >/dev/null && { echo "$r"; return 0; }
+	done
+	return 1
+}
+
+# roles: the radios keep to their roles (builtin_role). Run at the start, when an adapter
+# is plugged in and by the watchdog (so it also puts older settings right). A network that
+# has no radio left that may carry it is turned off, and on again once an adapter takes
+# it over. Returns 0 if it changed something (the caller restarts Wi-Fi).
+roles() {
+	local ap sta new x b changed=1
+	[ "$(uci -q get roam.main.builtin_role)" = "$ROLE" ] || { uci set roam.main.builtin_role="$ROLE"; uci commit roam; }
+
+	ap=$(uci -q get wireless.ap.device)
+	if [ -n "$ap" ] && ! may_ap "$ap"; then
+		if new=$(spare); then
+			adopt "$new" "the built-in Wi-Fi only connects to networks"
+			one_network "$(phy_of "$new")"
+			changed=0
+		else
+			for x in ap guest iot; do
+				iface_on $x || continue
+				uci set wireless.$x.disabled='1'
+				uci -q del_list roam.main.ap_noradio="$x"; uci add_list roam.main.ap_noradio="$x"
+				logger -t roam "$x Wi-Fi turned off: the built-in Wi-Fi only connects to networks; a USB Wi-Fi adapter broadcasts"
+				changed=0
+			done
+			uci -q delete roam.main.ap_radio
+			uci commit wireless; uci commit roam
+		fi
+	fi
+
+	sta=$(uci -q get wireless.wwan.device)
+	# Uplink on a radio that may not connect (Zero 2 W, 3A+), or sharing an adapter with
+	# the access point while the built-in Wi-Fi could connect: move it.
+	b=""
+	if [ -n "$sta" ] && [ "$sta" = "$(uci -q get wireless.ap.device)" ] && [ "$ROLE" = sta ] && ! is_builtin "$sta"; then
+		for x in $(radio_names); do is_builtin $x && phy_of $x >/dev/null && b=$x; done
+	fi
+	if [ -n "$b" ] || { [ -n "$sta" ] && ! may_sta "$sta"; }; then
+		if new=${b:-$(sta_spare)}; then
+			uci set wireless.wwan.device="$new"
+			uci set wireless.$new.disabled='0'
+			[ "$(uci -q get roam.main.sta_noradio)" = 1 ] && uci set wireless.wwan.disabled='0'
+			uci commit wireless
+			uci -q delete roam.main.sta_noradio
+			uci set roam.main.sta_radio="$new"; uci commit roam
+			countries
+			logger -t roam "Repeater moved from $sta to $new"
+			changed=0
+		elif iface_on wwan; then
+			uci set wireless.wwan.disabled='1'; uci commit wireless
+			uci set roam.main.sta_noradio='1'; uci -q delete roam.main.sta_radio; uci commit roam
+			logger -t roam "Repeater turned off: the built-in Wi-Fi only broadcasts on this board; a USB Wi-Fi adapter connects to networks"
+			changed=0
+		fi
+	fi
+	return $changed
 }
 
 added() {
@@ -181,6 +319,7 @@ added() {
 	drop_placeholders
 	# First boot: the one-time setup (wifi-setup) assigns the radios.
 	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || exit 0
+	countries
 
 	for r in $(radio_names); do
 		[ "$(phy_of $r)" = "$phy" ] && new=$r
@@ -189,10 +328,14 @@ added() {
 	[ "$(aplimit "$phy")" -gt 0 ] || logger -t roam "this Wi-Fi adapter ($phy) cannot broadcast a network, only connect to one"
 	# The access point's adapter is gone (or cannot broadcast) and another one can: the
 	# access point moves to it.
+	# Or it shares a radio with the uplink: the new adapter gives it one of its own.
 	ap=$(uci -q get wireless.ap.device)
-	if [ -n "$ap" ] && ! can_ap "$ap"; then
+	if [ -n "$ap" ] && may_ap "$ap" && ! can_ap "$ap"; then
 		new=$(spare "$new") && adopt "$new"
+	elif [ -n "$ap" ] && may_ap "$ap" && shares_uplink; then
+		new=$(spare "$new") && adopt "$new" "it shared $ap with the Internet connection"
 	fi
+	roles   # (the built-in Wi-Fi's network moves to the new adapter)
 	ap=$(uci -q get wireless.ap.device)
 	[ "$(phy_of "$ap")" = "$phy" ] && one_network "$phy"
 
@@ -204,37 +347,118 @@ added() {
 }
 
 boot() {
-	local ap new last=-1 stable=0 n=0 c
+	local ap new c changed=1
 	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || return 0
 	ap=$(uci -q get wireless.ap.device)
 	[ -n "$ap" ] || return 0
-	# USB adapters finish probing a few seconds after the start: the adapter may just be late.
-	while [ $n -lt 40 ]; do
-		# (Asked again each time: "added" may have moved it meanwhile.)
-		ap=$(uci -q get wireless.ap.device)
-		if can_ap "$ap"; then   # the usual case; another adapter in the same port is made to fit
-			c=$(uci -q get wireless.$ap.band)/$(uci -q get wireless.$ap.htmode)
-			fit "$ap"
-			[ "$c" = "$(uci -q get wireless.$ap.band)/$(uci -q get wireless.$ap.htmode)" ] || /sbin/wifi up "$ap"
+	# Unless the access point's own adapter is there and needs nothing: wait until USB
+	# adapters have finished probing (a few seconds after the start), and give a new one
+	# its section.
+	if ! can_ap "$ap" || ! may_ap "$ap" || shares_uplink; then
+		settle
+		/sbin/wifi config
+		drop_placeholders
+	fi
+	countries && changed=0
+	if can_ap "$ap" && may_ap "$ap"; then   # another adapter in the same port is made to fit
+		c=$(uci -q get wireless.$ap.band)/$(uci -q get wireless.$ap.htmode)
+		fit "$ap"
+		[ "$c" = "$(uci -q get wireless.$ap.band)/$(uci -q get wireless.$ap.htmode)" ] || changed=0
+	fi
+	# Its adapter was taken out (or cannot broadcast), or it shares the uplink's radio:
+	# another adapter takes it over.
+	if may_ap "$ap"; then
+		if ! can_ap "$ap"; then
+			if new=$(spare); then adopt "$new"; one_network "$(phy_of "$new")"; changed=0
+			else logger -t roam "the access point's Wi-Fi adapter is missing or cannot broadcast"; fi
+		elif shares_uplink && new=$(spare); then
+			adopt "$new" "it shared $ap with the Internet connection"; one_network "$(phy_of "$new")"; changed=0
+		fi
+	fi
+	roles && changed=0
+	[ $changed = 0 ] && /sbin/wifi
+	return 0
+}
+
+# check (cron, every minute): every broadcast network that netifd counts as up on a radio
+# that is up must have its interface and its hostapd instance. Seen on the Pi's built-in
+# Wi-Fi: at a start the access point next to the uplink was never created, and the router
+# went on listing it as running, with nothing on the air. After 3 failed minutes in a row
+# the radio is started again; after 8, all Wi-Fi (and the owner is told); after that only
+# that radio, once an hour (a radio that cannot do it should not keep interrupting the
+# Internet connection, which may share it).
+check() {
+	local json r s ifn bad n f
+	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || return 0
+	# Settings that cannot work (a router set up before these fixes, or changed under
+	# Advanced Settings): put right, then restart Wi-Fi.
+	n=1
+	roles && n=0
+	countries && n=0
+	if [ $n = 0 ]; then
+		/sbin/wifi   # (all radios: "reload" would restart only the one that changed)
+		for r in $(radio_names); do rm -f /var/run/roam-apwatch.$r; done
+		return 0
+	fi
+	json=$(ubus call network.wireless status 2>/dev/null) || return 0
+	for r in $(radio_names); do
+		f=/var/run/roam-apwatch.$r
+		bad=""
+		if [ "$(jsonfilter -s "$json" -e "@.$r.up")" = true ] && [ "$(jsonfilter -s "$json" -e "@.$r.pending")" != true ]; then
+			for s in $(jsonfilter -s "$json" -e "@.$r.interfaces[@.config.mode='ap'].section"); do
+				ifn=$(jsonfilter -s "$json" -e "@.$r.interfaces[@.section='$s'].ifname")
+				if [ -z "$ifn" ] || [ ! -d "/sys/class/net/$ifn" ] || ! ubus list "hostapd.$ifn" >/dev/null 2>&1; then
+					bad="$s${ifn:+ ($ifn)}"; break
+				fi
+			done
+		fi
+		if [ -z "$bad" ]; then
+			if [ -s $f ]; then
+				[ "$(cat $f)" -ge 3 ] 2>/dev/null && logger -t roam "Wi-Fi watchdog: the networks of $r are on the air again"
+				rm -f $f
+			fi
+			continue
+		fi
+		n=$(($(cat $f 2>/dev/null || echo 0) + 1)); echo $n > $f
+		if [ $n = 3 ] || { [ $n -gt 8 ] && [ $(((n - 8) % 60)) = 0 ]; }; then
+			logger -t roam "Wi-Fi watchdog: network $bad on $r is not on the air; starting $r again"
+			/sbin/wifi up "$r"
+		elif [ $n = 8 ]; then
+			logger -t roam "Wi-Fi watchdog: network $bad on $r is still not on the air; restarting all Wi-Fi"
+			[ $n = 8 ] && /usr/libexec/roam/notify event system "Wi-Fi restarted" \
+				"Your Wi-Fi network ($bad) went off the air and did not come back by itself, so the router restarted its Wi-Fi." \
+				--cooldown 3600 >/dev/null 2>&1
+			/etc/init.d/wpad restart >/dev/null 2>&1
+			sleep 2
+			/sbin/wifi
 			return 0
 		fi
-		c=$(ls /sys/class/ieee80211 2>/dev/null | wc -l)
-		if [ "$c" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
-		last=$c
-		[ "$c" -gt 0 ] && [ $stable -ge 10 ] && break
+	done
+}
+
+# One of check/added/boot at a time. (busybox "lock" stays held when a script exits early:
+# a directory with the holder's PID instead, taken over when that process is gone.)
+L=/var/lock/roam-radios.d
+get_lock() {   # get_lock [seconds to wait]
+	local n=0 pid
+	while ! mkdir $L 2>/dev/null; do
+		pid=$(cat $L/pid 2>/dev/null); [ -n "$pid" ] || { sleep 1; pid=$(cat $L/pid 2>/dev/null); }
+		if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then rm -rf $L; continue; fi
+		[ $n -ge "${1:-0}" ] && return 1
 		sleep 1; n=$((n + 1))
 	done
-	/sbin/wifi config
-	drop_placeholders
-	new=$(spare) || { logger -t roam "the access point's Wi-Fi adapter is missing or cannot broadcast"; return 0; }
-	adopt "$new"
-	one_network "$(phy_of "$new")"
-	/sbin/wifi up "$new"
+	echo $$ > $L/pid
+	trap 'rm -rf $L' EXIT
 }
 
 case "$1" in
-	added) [ -n "$2" ] && [ -e "/sys/class/ieee80211/$2" ] || exit 1; added "$2" ;;
-	boot) boot ;;
+	check) get_lock || exit 0; check ;;   # (not while the radios are being set up)
+	added) [ -n "$2" ] && [ -e "/sys/class/ieee80211/$2" ] || exit 1
+		get_lock 180; added "$2" ;;
+	boot) get_lock 180; boot ;;
 	aplimits) aplimits ;;
-	*) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+	countries) get_lock 180; countries ;;
+	role) echo "$ROLE" ;;
+	roles) get_lock 180; roles ;;
+	*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

@@ -25,9 +25,14 @@ Installed routers update themselves from the same page: see [Updates](#updates).
 | Pi 3A+, Zero 2 W | Same image as the Pi 3 | No | Not tested. No Ethernet port: set up over Wi-Fi. |
 | Pi 2 v1.2 | Same image as the Pi 3 | No | Not tested. No built-in Wi-Fi: needs a USB adapter to broadcast. |
 
-Without a USB Wi-Fi adapter, the one built-in radio both joins the hotel's Wi-Fi and
-broadcasts yours, on the same channel and at lower speed. All routers use
-`192.168.8.1`, so connect a computer to only one of them at a time.
+**The Pi's built-in Wi-Fi does one job only** (it cannot reliably broadcast and join a
+network at the same time):
+- **Pi 3, 4 and 5:** it joins the hotel's Wi-Fi, and a **USB Wi-Fi adapter broadcasts
+  yours**. Without an adapter there is no Wi-Fi network: connect by Ethernet.
+- **Pi Zero 2 W and 3A+** (no Ethernet port): it broadcasts your Wi-Fi, and a USB adapter
+  joins the hotel's. Without an adapter, the Internet comes from a USB-tethered phone.
+
+All routers use `192.168.8.1`, so connect a computer to only one of them at a time.
 
 **Tested on a Pi 3 Model B Rev 1.2** (1.0.9 test image, 2026-12-01), with a Netgear A8000
 broadcasting on 5 GHz:
@@ -41,7 +46,7 @@ broadcasting on 5 GHz:
 Tested on a **Pi 5 4 GB** (2026-12-01/02) with an official-spec 5 V / 5 A power supply (a weaker one caused under-voltage and hangs):
 - **Router only** (`rpi5` image): first start, Ethernet, Repeater, WireGuard VPN, and restoring the settings of a Pi 4 all worked.
 - **Router + Games + Plex** (host image): the router container, Repeater, VPN, RomM and Plex all worked. The image sets what the Pi 5 needs automatically: the 4 KB-page kernel (`kernel=kernel8.img`; OpenWrt does not run on the Pi 5's default 16 KB-page kernel) and the PCIe connector.
-- **Your own Wi-Fi needs a USB Wi-Fi adapter** (see [USB Wi-Fi adapters](#usb-wi-fi-adapters)), as on the Pi 4: the built-in radio could not broadcast while it was connected to the hotel's Wi-Fi.
+- **Your own Wi-Fi needs a USB Wi-Fi adapter** (see [USB Wi-Fi adapters](#usb-wi-fi-adapters)), as on the Pi 4: the built-in radio only joins networks. Tested 2026-12-04: with both jobs on the built-in radio the access point never started, or the chip dropped the hotel connection when it did.
 
 **PCIe HATs** (for example a HAT with a 2.5 Gb Ethernet port and an M.2 Wi-Fi slot): the `rpi5` image switches on the PCIe connector (`dtparam=pciex1`) and includes drivers for Realtek 2.5 Gb Ethernet (r8169) and for MediaTek (MT7915/MT7916/MT7921/MT7922), Intel (iwlwifi), Qualcomm (ath9k/ath10k) and Realtek (rtw88) Wi-Fi cards. If a 2.5 Gb port is found at the first start, it becomes the Internet port and the built-in port stays on your network.
 - **Not tested yet:** the HAT we tried never brought up its PCIe link (on Raspberry Pi OS either), so the HAT's Ethernet and Wi-Fi are untested.
@@ -91,9 +96,15 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 | Updates | Current Roam and OpenWrt version, **Check for updates**, **Install update** with progress, daily automatic check (on by default). The Dashboard shows when an update is available. See [Updates](#updates). |
 | Advanced Settings | All of standard OpenWrt LuCI: firewall, routing, VLANs, packages, logs, SSH and so on. |
 
-**Radio roles** (set automatically on first boot, changeable on the Wireless page):
-- **USB adapter + built-in Wi-Fi:** the USB adapter broadcasts your Wi-Fi, and the Pi's built-in radio connects to the upstream network.
-- **One radio only:** it does both, on the upstream network's channel.
+**Radio roles** (set automatically on first boot, changeable on the Wireless page within these rules):
+- **Pi 3, 4 and 5:** a USB adapter (or PCIe card) broadcasts your Wi-Fi, and the Pi's built-in radio connects to the upstream network. The built-in radio is never offered for broadcasting. Without an adapter your Wi-Fi networks are off ("No adapter" on the Dashboard and Wireless page), and come back on when one is plugged in.
+- **Pi Zero 2 W and 3A+:** the built-in radio broadcasts, and a USB adapter connects. Without an adapter the Repeater is off.
+- **Adapters only** (no built-in Wi-Fi): one broadcasts and another connects; a single adapter does both, on the upstream network's channel.
+- Older settings that break these rules are put right automatically (at start-up and within a minute).
+
+**Wi-Fi watchdog:** every minute the router checks that each Wi-Fi network it counts as on is really on the air. If one is not, it starts that radio again after 3 minutes, restarts all Wi-Fi after 8 minutes (and sends a "system" notification if notifications are on), then tries that radio once an hour. Before this, a network could be off for days while every page showed it as on.
+
+**Country:** every radio gets the same country (US on first start; change it on the Wireless page). OpenWrt writes the country of the last radio that has one into all access points' settings, so an adapter plugged in later with no country ("00") stopped the Wi-Fi from starting; a radio without a country now gets the others' one.
 
 **Automatic channel** (two radios; Radios card, "Avoid my Internet connection's channel", on by default): when your Wi-Fi would share channels with the Wi-Fi network the router is connected to, the router moves yours: to the other half of the 5 GHz band (36 or 149), or to the farthest of 1, 6 and 11 on 2.4 GHz.
 - It checks when the router joins a network and every 5 minutes (`/usr/libexec/roam/autochannel`), moves only on a real overlap, at most every 10 minutes, never to radar channels, and never while a settings change is waiting to be confirmed. Devices disconnect for a few seconds.

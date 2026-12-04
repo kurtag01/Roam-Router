@@ -106,6 +106,7 @@ return view.extend({
 			if (enc.value != 'none' && (key.value.length < 8 || key.value.length > 63)) return rc.note('The Wi-Fi password must be 8 to 63 characters.', 'warning');
 			if (on.checked && enc.value != 'none' && /^roam-(pi|guest|devices)-setup$/.test(key.value))
 				return rc.note('Choose your own Wi-Fi password: the setup password is the same on every Roam router.', 'warning');
+			if (on.checked && rc.noBroadcastRadio()) return rc.note('Plug in a USB Wi-Fi adapter to broadcast your Wi-Fi: the Pi\'s built-in Wi-Fi only connects to networks (Internet › Repeater). Give the adapter a minute, then reload this page.', 'warning');
 			if (on.checked) {
 				const want = {};
 				[ 'ap', 'guest', 'iot' ].forEach((x) => { want[x] = (x == sid) || (uci.get('wireless', x) && uci.get('wireless', x, 'disabled') != '1'); });
@@ -128,7 +129,7 @@ return view.extend({
 		};
 
 		return rc.card({ icon: icon, title: title, off: !enabled,
-			pill: !enabled ? 'Off' : (w && w.isUp() ? 'Broadcasting' : 'Starting'), pillClass: !enabled ? '' : (w && w.isUp() ? 'ok' : 'warn'),
+			pill: !enabled ? (rc.noBroadcastRadio() ? 'No adapter' : 'Off') : (w && w.isUp() ? 'Broadcasting' : 'Starting'), pillClass: !enabled ? '' : (w && w.isUp() ? 'ok' : 'warn'),
 			body: [
 				field('Enabled', E('label', {}, [ on, ' Broadcast this network' ])),
 				field('Network name', ssid),
@@ -173,10 +174,14 @@ return view.extend({
 			return rc.card({ icon: 'radio', title: 'Radios', off: true, pill: 'None found', pillClass: 'bad',
 				body: [ E('p', { 'class': 'roam-muted' }, [ 'No Wi-Fi hardware detected. Check that the USB adapter is plugged in, then reboot.' ]) ] });
 
-		const opts = radios.map((r) => [ r.getName(), r.getName() + ' – ' + r.getI18n() ]);
-		const apSel = sel(opts, uci.get('wireless', 'ap', 'device') || opts[0][0]);
-		const staSel = sel(opts, uci.get('wireless', 'wwan', 'device') || opts[0][0]);
-		const apRadio = apSel.value;
+		/* The Pi's built-in Wi-Fi is offered for its one job only (rc.mayBroadcast/mayConnect). */
+		const label = (r) => [ r.getName(), r.getName() + ' – ' + r.getI18n() + (rc.builtinRadio(r.getName()) ? ' (built-in)' : '') ];
+		const apOpts = radios.filter((r) => rc.mayBroadcast(r.getName())).map(label);
+		const staOpts = radios.filter((r) => rc.mayConnect(r.getName())).map(label);
+		const pick = (o, cur) => (o.filter((x) => x[0] == cur)[0] || o[0] || [ '' ])[0];
+		const apSel = apOpts.length ? sel(apOpts, pick(apOpts, uci.get('wireless', 'ap', 'device'))) : null;
+		const staSel = staOpts.length ? sel(staOpts, pick(staOpts, uci.get('wireless', 'wwan', 'device'))) : null;
+		const apRadio = apSel ? apSel.value : uci.get('wireless', 'ap', 'device');
 		const curTx = uci.get('wireless', apRadio, 'txpower');
 		const level = powerLevel(curTx);
 		const powerOpts = POWER.map((p) => [ p[0], p[1] ]);
@@ -214,7 +219,7 @@ return view.extend({
 		const auto = E('input', { 'type': 'checkbox', 'checked': uci.get('roam', 'main', 'autochannel') != '0' ? '' : null });
 		const autoHint = E('span', { 'class': 'roam-small roam-muted' }, [ '' ]);
 		table.querySelectorAll('.roam-ch').forEach((s) => s.addEventListener('change', () => {
-			if (s.getAttribute('data-radio') != apSel.value || apSel.value == staSel.value || !auto.checked) return;
+			if (!apSel || s.getAttribute('data-radio') != apSel.value || (staSel && apSel.value == staSel.value) || !auto.checked) return;
 			auto.checked = false;
 			autoHint.textContent = ' Turned off because you chose a channel yourself.';
 		}));
@@ -230,7 +235,7 @@ return view.extend({
 			if (bad) return rc.note('Country codes are two letters, for example US, CA, GB, DE.', 'warning');
 			table.querySelectorAll('.roam-ch').forEach((s) => uci.set('wireless', s.getAttribute('data-radio'), 'channel', s.value));
 
-			const ap = apSel.value, sta = staSel.value;
+			const ap = apSel ? apSel.value : uci.get('wireless', 'ap', 'device'), sta = staSel ? staSel.value : uci.get('wireless', 'wwan', 'device');
 			const on = {};
 			[ 'ap', 'guest', 'iot' ].forEach((x) => { on[x] = !!uci.get('wireless', x) && uci.get('wireless', x, 'disabled') != '1'; });
 			const msg = this.tooManyNetworks(on, ap);
@@ -246,9 +251,13 @@ return view.extend({
 				uci.unset('wireless', oldAp, 'txpower');
 			[ 'ap', 'guest', 'iot' ].forEach((x) => { if (uci.get('wireless', x)) uci.set('wireless', x, 'device', ap); });
 			if (uci.get('wireless', 'wwan')) uci.set('wireless', 'wwan', 'device', sta);
-			[ ap, sta ].forEach((r) => uci.set('wireless', r, 'disabled', '0'));
-			uci.set('roam', 'main', 'ap_radio', ap);
-			uci.set('roam', 'main', 'sta_radio', sta);
+			[ ap, sta ].forEach((r) => { if (r && (r == ap ? apSel : staSel)) uci.set('wireless', r, 'disabled', '0'); });
+			if (apSel) uci.set('roam', 'main', 'ap_radio', ap);
+			if (staSel) uci.set('roam', 'main', 'sta_radio', sta);
+			/* Both roles on one radio while there was a choice: the owner wants it so, and a
+			   USB adapter plugged in later does not take the access point over (radios). */
+			if (ap == sta && apOpts.length > 1) uci.set('roam', 'main', 'share_radio', '1');
+			else uci.unset('roam', 'main', 'share_radio');
 			uci.set('roam', 'main', 'autochannel', auto.checked ? '1' : '0');
 			return (auto.checked ? fs.exec('/usr/libexec/roam/autochannel', [ 'schedule' ]).catch(() => null) : Promise.resolve())
 				.then(() => rc.apply());
@@ -258,11 +267,11 @@ return view.extend({
 			(this.apLimits || {})[apRadio] === 0 ? E('p', { 'class': 'alert-message warning' }, [ 'Your Wi-Fi is not on the air: the adapter chosen to broadcast it (' + apRadio + ') cannot broadcast a network, it can only connect to one. Use another USB adapter.' ]) : '',
 			table,
 			E('div', { 'class': 'roam-section-title' }, [ 'Roles' ]),
-			field('Broadcast my Wi-Fi with', apSel, 'The radio your phones and laptops connect to.'),
+			field('Broadcast my Wi-Fi with', apSel || E('em', {}, [ 'No radio: plug in a USB Wi-Fi adapter' ]), 'The radio your phones and laptops connect to. The Pi\'s built-in Wi-Fi does one job only: on the Pi 3, 4 and 5 it connects to networks, on the Zero 2 W and 3A+ it broadcasts.'),
 			field('Broadcast power', powerSel, E('span', {}, [
 				'How far this router\'s Wi-Fi networks reach. Lower power keeps the networks from being seen (and attacked) far outside your room, and uses less energy; High gives the best range and speed at a distance.',
 				nowText ? E('br') : '', nowText ])),
-			field('Connect to Internet with', staSel, 'The radio used by the Repeater to join hotel/home Wi-Fi. Using a different radio than above gives the best speed.'),
+			field('Connect to Internet with', staSel || E('em', {}, [ 'No radio: plug in a USB Wi-Fi adapter' ]), 'The radio used by the Repeater to join hotel/home Wi-Fi. Using a different radio than above gives the best speed.'),
 			field('Automatic channel', E('label', {}, [ auto, ' Avoid my Internet connection\'s channel', autoHint ]),
 				'Moves your Wi-Fi to other channels when it would share them with the Wi-Fi network this router is connected to, which makes both faster. Your devices disconnect for a few seconds when that happens. Needs two radios.'),
 			E('p', { 'class': 'roam-muted roam-small' }, [ 'If both roles use the same radio, your Wi-Fi follows the channel of the network you are connected to, and the broadcast power also applies to the connection to the Internet.' ])
@@ -340,6 +349,8 @@ return view.extend({
 		const radios = data[1], wifis = data[2];
 		const setup = uci.get('wireless', 'ap', 'disabled') == '1' && uci.get('wireless', 'ap', 'key') == 'roam-pi-setup';
 		return E('div', {}, [
+			rc.noBroadcastRadio() ? E('div', { 'class': 'alert-message notice', 'role': 'status' }, [
+				E('strong', {}, [ 'No Wi-Fi adapter' ]), ' ', 'Plug in a USB Wi-Fi adapter to broadcast your Wi-Fi: the Pi\'s built-in Wi-Fi only connects to networks (Internet › Repeater). Give the adapter a minute, then reload this page.' ]) :
 			setup ? E('div', { 'class': 'alert-message notice', 'role': 'status' }, [
 				E('strong', {}, [ 'Wi-Fi is off until you set it up' ]),
 				' Under My Wi-Fi: enter a network name and your own password (8 or more characters), tick Enabled and press Save.' ]) : '',

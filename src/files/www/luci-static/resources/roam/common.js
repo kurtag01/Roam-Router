@@ -158,6 +158,26 @@ return baseclass.extend({
 		return fs.exec('/usr/libexec/roam/mac-apply', [ sid, value || '' ]).catch(() => null).then(() => this.apply());
 	},
 
+	/* The Pi's built-in Wi-Fi does one job only (/usr/libexec/roam/radios builtin_role):
+	   it connects to networks on the Pi 3, 4 and 5, and broadcasts on the Zero 2 W and 3A+.
+	   Needs uci "wireless" and "roam" loaded. */
+	builtinRadio(name) {
+		return !!name && (uci.get('wireless', name, 'path') || '').indexOf('mmc') >= 0;
+	},
+	mayBroadcast(name) {
+		return !!name && (!this.builtinRadio(name) || uci.get('roam', 'main', 'builtin_role') == 'ap');
+	},
+	mayConnect(name) {
+		return !!name && (!this.builtinRadio(name) || uci.get('roam', 'main', 'builtin_role') != 'ap');
+	},
+	/* No radio may broadcast My Wi-Fi now (a Pi 3/4/5 without a USB adapter). */
+	noBroadcastRadio() {
+		return !!uci.get('wireless', 'ap') && !this.mayBroadcast(uci.get('wireless', 'ap', 'device'));
+	},
+	noConnectRadio() {
+		return !!uci.get('wireless', 'wwan') && !this.mayConnect(uci.get('wireless', 'wwan', 'device'));
+	},
+
 	note(msg, type) {
 		return ui.addNotification(null, E('p', {}, [ msg ]), type || 'info');
 	}

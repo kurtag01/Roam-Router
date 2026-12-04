@@ -1,8 +1,12 @@
 #!/bin/sh
 # Roam: one-time Wi-Fi role setup.
-#  - 2 radios (built-in + USB adapter): USB adapter broadcasts the SSIDs, built-in
-#    radio connects to the upstream network (repeater).
-#  - 1 radio: it does both (repeater + access point on the same channel).
+#  - The Pi's built-in Wi-Fi does one job only (see builtin_role in radios): on the Pi 3,
+#    4 and 5 it connects to the upstream network (Repeater) and a USB adapter broadcasts
+#    the SSIDs; on the Pi Zero 2 W and 3A+ it broadcasts and an adapter connects.
+#  - Missing the radio for a job: that job is off (no Wi-Fi network: Ethernet; or no
+#    Repeater) until an adapter is plugged in.
+#  - Adapters only (no built-in Wi-Fi): one broadcasts, another connects; a single
+#    adapter does both (repeater + access point on the same channel).
 # Roles can be changed later on the Wireless page. "wifi-setup force" redoes it.
 
 . /lib/functions.sh
@@ -24,15 +28,16 @@ done
 
 /sbin/wifi config
 
-usb=""; builtin=""
+usb=""; other=""; builtin=""
 check_radio() {
-	local path
-	path=$(uci -q get wireless.$1.path)
-	case "$path" in
-		# A USB adapter that can only connect to networks cannot be the access point.
-		*usb*) [ "$(/usr/libexec/roam/radios aplimits | jsonfilter -q -e "@['$1']")" = 0 ] && return 0
-			[ -z "$usb" ] && usb=$1 ;;
-		*)     [ -z "$builtin" ] && builtin=$1 ;;
+	case "$(uci -q get wireless.$1.path)" in
+		*mmc*) [ -z "$builtin" ] && builtin=$1 ;;
+		# An adapter that can only connect to networks cannot be the access point.
+		*) if [ "$(/usr/libexec/roam/radios aplimits | jsonfilter -q -e "@['$1']")" != 0 ] && [ -z "$usb" ]; then
+				usb=$1
+			elif [ -z "$other" ]; then
+				other=$1
+			fi ;;
 	esac
 }
 del_default() {
@@ -43,10 +48,13 @@ config_load wireless
 config_foreach check_radio wifi-device
 config_foreach del_default wifi-iface
 
-if [ -n "$usb" ] && [ -n "$builtin" ]; then
-	ap=$usb; sta=$builtin
-else
-	ap=${usb:-$builtin}; sta=$ap
+role=$(/usr/libexec/roam/radios role)
+if [ -n "$builtin" ] && [ "$role" = ap ]; then   # Pi Zero 2 W, 3A+
+	ap=$builtin; sta=${other:-${usb:-$builtin}}
+elif [ -n "$builtin" ]; then                   # Pi 3, 4, 5
+	ap=${usb:-$builtin}; sta=$builtin
+else                                           # adapters only
+	ap=$usb; sta=${other:-$usb}
 fi
 [ -n "$ap" ] || exit 0
 
@@ -55,9 +63,16 @@ fi
 suffix=$(head -c 2 /dev/urandom | hexdump -e '2/1 "%02X"')
 ssid="Roam-$suffix"
 
+# Every radio starts as US (the owner can change it under Wireless › Radios). All of them:
+# OpenWrt writes the country of the last radio that has one into every access point's
+# settings, so a radio left at "00" (world) would make them invalid.
+set_us() {
+	case "$(uci -q get wireless.$1.country)" in ''|00) uci set wireless.$1.country='US' ;; esac
+}
+config_foreach set_us wifi-device
+
 for r in $ap $sta; do
 	uci set wireless.$r.disabled='0'
-	case "$(uci -q get wireless.$r.country)" in ''|00) uci set wireless.$r.country='US' ;; esac
 	# Wi-Fi 6E adapters (e.g. Panda PAU0F / MT7921AU) default to 6 GHz, which only
 	# allows WPA3 and is invisible to older devices: use 5 GHz instead.
 	if [ "$(uci -q get wireless.$r.band)" = "6g" ]; then
@@ -119,6 +134,7 @@ commit wireless
 set roam.main.wifi_done='1'
 set roam.main.ap_radio='$ap'
 set roam.main.sta_radio='$sta'
+delete roam.main.share_radio
 commit roam
 EOF
 
@@ -143,5 +159,8 @@ else
 fi
 
 logger -t roam "Wi-Fi set up: access point on $ap ($ssid), uplink radio $sta"
+# A job without a radio allowed to do it stays off (radios roles: e.g. a Pi 4 without a
+# USB adapter broadcasts no network).
+/usr/libexec/roam/radios roles
 /sbin/wifi reload
 exit 0

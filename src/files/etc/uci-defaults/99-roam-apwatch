@@ -1,0 +1,6 @@
+#!/bin/sh
+# Wi-Fi watchdog (/usr/libexec/roam/radios check): a broadcast network that the router
+# counts as running but that is not on the air is started again.
+touch /etc/crontabs/root
+grep -q 'roam/radios check' /etc/crontabs/root || echo '* * * * * /usr/libexec/roam/radios check' >> /etc/crontabs/root
+exit 0
