@@ -6,7 +6,7 @@ The full OpenWrt interface (LuCI) is still there,
 under **Advanced Settings** in the sidebar.
 
 **Download:** the newest images are on the [Releases page](https://github.com/kurtag01/Roam-Router/releases/latest):
-- `roam-host-pi4-<version>.img.xz`: Pi 4 or Pi 5 as router **plus Games (RomM), Plex and Jellyfin**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
+- `roam-host-<version>.img.xz`: Pi 4 or Pi 5 as router **plus Games (RomM), Plex and Jellyfin**. Flash to an SD card ([Roam host](#roam-host-router--games--plex-on-raspberry-pi-os)).
 - `roam-<version>-rpi5-factory.img.gz`: Pi 5 as a router only. Flash to an SD card. See [Raspberry Pi 5](#raspberry-pi-5).
 - `roam-<version>-rpi4-factory.img.gz`: Pi 4 as a router only. Flash to an SD card.
 - `roam-<version>-rpi3-factory.img.gz`: Pi 3 as a router only. Flash to an SD card. See [Supported boards](#supported-boards).
@@ -85,7 +85,7 @@ The router uses **192.168.8.x** for its own network, so it doesn't clash with th
 | Page | What it does |
 |---|---|
 | Dashboard | Internet source, Wi-Fi networks, client count, VPN and system status (refreshes live). |
-| Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (new address on every start) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. **Internet provider:** the provider's name, public IP and country as the Internet sees them, changing to the VPN's when it connects (see [Internet provider](#internet-provider)). |
+| Internet | **Repeater:** scan and join, hidden networks, disconnect. **MAC address of the repeater radio:** Factory, Random (kept on the same network, see [Same address after a dropout](#same-address-after-a-dropout)) or Custom, with "copy from device" to get through captive portals. **Ethernet:** use the port as LAN or as Internet (DHCP, static IP or PPPoE). **USB tethering:** status for Android and iPhone. **Internet provider:** the provider's name, public IP and country as the Internet sees them, changing to the VPN's when it connects (see [Internet provider](#internet-provider)). |
 | Wireless | **My Wi-Fi**, **Guest Wi-Fi** (guest is isolated) and **Smart devices Wi-Fi** (gadgets that can't reach your other devices, see [Smart-device network](#smart-device-network)): name, security (WPA2, WPA2/WPA3 or WPA3), password, hidden. **MAC address (BSSID) of each broadcast network:** Factory, Random (the default on new installations) or Custom. **Wi-Fi identity:** new names and addresses for each trip, see [Wi-Fi identity](#wi-fi-identity). **Radios:** channel and country, which radio broadcasts and which connects to the Internet, and **broadcast power** (High by default, Medium ≈ 14 dBm, Low ≈ 8 dBm; the card shows the power the radio reports). |
 | Clients | Connected devices with name, IP, MAC and signal; block and unblock. |
 | VPN | Add a WireGuard configuration from any provider: drag the `.conf` file onto the WireGuard card or the import window, choose it, paste it, or type the values into a form. Everything is checked before it is saved (an OpenVPN `.ovpn` is recognised and sent to the OpenVPN page). On/off, handshake and traffic. The status updates by itself, and a message says when the VPN connected, did not connect (with the likely reason), or lost its connection. **UniFi Teleport** (experimental): paste an invite link from your UniFi gateway to use your home connection. **Kill switch.** OpenVPN is under Advanced. |
@@ -141,7 +141,9 @@ Tested adapters:
 | Panda PAU0F (AXE3000) | MT7921AU | 2.4, 5, 6 GHz | 1 (same chip as the A8000) | Driver included; not tested. |
 | **TP-Link** with RTL8188EU (USB ID `0bda:8179`) | RTL8188EU | 2.4 GHz | **0: not supported** | Its Linux driver (`rtl8xxxu`) can connect to networks but not broadcast one. Roam keeps your Wi-Fi off it and says so on the Wireless page. |
 
-Adapters with the same chip should behave the same. **Swapping adapters while the router runs works:** the host moves the new adapter into the router, and the router sets it up (`/usr/libexec/roam/radios added`). In the same USB port (and USB interface) it takes over the old adapter's settings; otherwise My Wi-Fi moves to it, on 5 GHz channel 36 if it has 5 GHz (or 2.4 GHz channel 6). Guest and Smart devices Wi-Fi are turned off if the new adapter can broadcast only one network. Allow about 30–40 seconds.
+Adapters with the same chip should behave the same. **Swapping adapters while the router runs works:** the host moves the new adapter into the router, and the router sets it up (`/usr/libexec/roam/radios added`). In the same USB port (and USB interface) it takes over the old adapter's settings; otherwise My Wi-Fi moves to it, on 5 GHz channel 36 if it has 5 GHz (or 2.4 GHz channel 6). Guest and Smart devices Wi-Fi are turned off if the new adapter can broadcast only one network. Allow about 30–40 seconds. Only the radios whose settings change start again, so a Repeater connection on the built-in Wi-Fi stays up (before 1.0.17 every radio restarted, which dropped the hotel connection for about 35 seconds each time an adapter reconnected).
+
+**Power:** a Pi 5 gives its USB ports 600 mA in total unless it runs from a 5 V / 5 A supply. A bus-powered hard disk spinning up can trip that limit, and every USB device, the Wi-Fi adapter included, then drops off and reconnects (`over-current change` in the system log). Use a powered hub or a disk with its own supply.
 
 ## Security
 
@@ -154,6 +156,7 @@ Adapters with the same chip should behave the same. **Swapping adapters while th
 - Wi-Fi is off until the owner sets it up, and never broadcasts with a shared default password (see First start).
 - Roam host: Plex is installed but **stays off until it is linked to your Plex account**. An unlinked Plex server can be claimed by anyone who reaches it.
 - Roam host: Jellyfin is installed but **stays off until you turn it on** on the Apps page, which asks for its admin account. The Pi does Jellyfin's first-run setup while Jellyfin is reachable from the Pi only, and opens it to your network afterwards, so nobody else can create the admin account first.
+- Roam host: Roam-Photos (Immich) **stays off until you turn it on** and is set up the same way: your admin account is created while it is reachable from the Pi only, and afterwards sign-up is switched off entirely.
 - Security fixes ahead of OpenWrt releases: when OpenWrt has fixed a package on its branch but not yet in a release, Roam builds the fixed package itself (currently Mbed TLS 3.6.8). The router also drops TCP packets with IPv4 options addressed to itself, which blocks the Linux TCP flaw CVE-2026-98432 until OpenWrt ships a fixed kernel.
 - Roam host: Debian and Raspberry Pi OS updates install automatically every day. If one needs a restart (a new kernel), the Pi restarts at 4 a.m. in the router's time zone (set it under System), and the router and Wi-Fi are down for about 2 minutes.
 - Roam host: if the router container stops, the Pi takes the Ethernet port back (DHCP) so you can repair it. On that port a firewall then allows only SSH (key only), so Plex, RomM and the rest can't be reached from that network.
@@ -259,6 +262,17 @@ Hotel, airport and café networks often hold you at a sign-in page before lettin
 - **During sign-in:** the device could resolve names and reached the sign-in page; other traffic stayed blocked.
 - **After "login":** the exception ended on its own within 18 seconds, every rule was removed, and the kill switch blocked the device again.
 - **On the Dashboard:** the banner, **Sign in on this device**, and **Done / cancel** worked.
+
+### Same address after a dropout
+
+Hotel sign-in pages remember a device by its MAC address. With the Repeater's MAC set to **Random**, OpenWrt picked a new address every time the radio started, so each Wi-Fi restart, USB adapter hiccup or reboot meant signing in again. Now the Repeater keeps its random address while it stays on the same network and equipment:
+
+- **Kept:** when the router connects, `/usr/libexec/roam/wwan-mac check` (also every minute) stores the address with the network name, the access points (BSSIDs) it joined and the MAC address of the network's gateway, in `/etc/roam/wwan-mac/`. A Wi-Fi restart or reboot reuses it: `/etc/init.d/roam-privacy` adds this to OpenWrt's interface setup (`/usr/share/ucode/wifi/iface.uc`) at every boot.
+- **Same equipment** means an access point joined before, or the same gateway. Shared virtual gateway addresses (VRRP, HSRP, locally administered) don't count, because other sites can use them too.
+- **Somewhere else:** a network with the same name on other equipment (hotel chains) gets a new address: the radio restarts with one, at most once every 10 minutes. The check runs once connected, so that network sees the old address once.
+- **Expiry:** an address is forgotten 3 days after the last connection. Changing the MAC setting under Internet › Repeater forgets all of them.
+
+Factory and Custom addresses are not affected.
 
 ## Security: threat and country blocking
 
@@ -388,7 +402,7 @@ On hotel, home and phone networks (Repeater, Ethernet in Internet mode, tetherin
 - **No vendor class (option 60):** doesn't send "udhcp <version>", which is what labels a device as OpenWrt. OpenWrt has no setting for this, so `/etc/init.d/roam-privacy` adds a `novendorid` option to its DHCP client at every boot.
 - **Generic time servers:** uses `pool.ntp.org`, not `openwrt.pool.ntp.org`.
 
-The MAC address is the only identifier left. Set it to Random or Custom under Internet › Repeater.
+The MAC address is the only identifier left. Set it to Random or Custom under Internet › Repeater. Random stays the same on the same network and equipment (see [Same address after a dropout](#same-address-after-a-dropout)).
 
 ## Internet provider
 
@@ -460,6 +474,7 @@ Routers update only from **this project's GitHub releases**, never straight from
 | RomM, MariaDB | Docker Hub (`rommapp/romm`, `mariadb`) | Digest pinned in `src/host/apps/compose.yml` |
 | Plex (closed source) | LinuxServer.io (`lscr.io/linuxserver/plex`) | Digest pinned in `src/host/apps/compose.yml` |
 | Jellyfin | Docker Hub (`jellyfin/jellyfin`, the official image) | Digest pinned in `src/host/apps/compose.yml` |
+| Roam-Photos: Immich server and its Postgres | GitHub Container Registry (`ghcr.io/immich-app/immich-server`, `ghcr.io/immich-app/postgres`), with Valkey from Docker Hub; the versions in Immich's own `docker-compose.yml` for that release | Digest pinned in `src/host/apps/compose.yml`; downloaded when first turned on |
 
 **Downloaded while running:** blocklists (Adblock: HaGeZi; banIP: the lists you choose), which are data and not programs, and Roam updates from this project's GitHub releases (see Updates).
 
@@ -500,9 +515,25 @@ Instead of the standalone image, a Pi 4 or Pi 5 can run **Raspberry Pi OS (64-bi
 | Games (RomM, play in the browser) | http://games.lan (or http://192.168.8.2) |
 | Plex | http://plex.lan:32400/web |
 | Jellyfin (off until turned on) | http://jellyfin.lan:8096 |
+| Roam-Photos (off until turned on) | http://photos.lan:2283 (or http://192.168.8.2:2283) |
 | The Pi itself (SSH) | 192.168.8.2 |
 
-The router's **Dashboard** gets an **Apps** card showing whether Games, Plex and Jellyfin are running (apps you left off don't count as missing), with their addresses and buttons to open the ones that run. The buttons open the Pi's address (192.168.8.2) rather than the `.lan` names: those need the router's DNS, which a device's VPN, iCloud Private Relay or the browser's own secure DNS can bypass ("server not found"). The sidebar's **Apps** page has the details: where to put ROMs and media, and what to do on the first visit. The router itself checks the status (`/usr/libexec/roam/app-status`), so it works over HTTPS and from any device.
+The router's **Dashboard** gets an **Apps** card showing whether Games, Plex, Jellyfin and Roam-Photos are running (apps you left off don't count as missing), with their addresses and buttons to open the ones that run. The buttons open the Pi's address (192.168.8.2) rather than the `.lan` names: those need the router's DNS, which a device's VPN, iCloud Private Relay or the browser's own secure DNS can bypass ("server not found"). The sidebar's **Apps** page has the details: where to put ROMs and media, and what to do on the first visit. The router itself checks the status (`/usr/libexec/roam/app-status`), so it works over HTTPS and from any device.
+
+## Roam-Photos (your own photo backup)
+
+**Roam-Photos** is [Immich](https://immich.app), a self-hosted photo and video library. The Immich app on an iPhone or Android phone backs up new photos and videos to the router whenever the phone is on its Wi-Fi, instead of to iCloud or Google Photos. Albums, the timeline and shared albums work in the app and in a browser at http://photos.lan:2283.
+
+- **Off until you turn it on:** Apps › Roam-Photos › **Turn on Roam-Photos**. It is not in the ready-to-flash image: the Pi downloads it then (about 1 GB, by digest like the other apps), so the router needs Internet once.
+- **Your account first:** the first account in Immich becomes its admin. The Pi creates yours while Immich is reachable from the Pi only (127.0.0.1), then opens it to your network with sign-up switched off entirely (`IMMICH_ALLOW_SETUP=false`), so nobody else can create an admin account.
+- **On a USB drive, never the SD card:** photos go on the drive the apps were installed with (`/srv/roam/photos`), or on any USB drive with a file system (exFAT, NTFS, ext4, FAT32), which the Pi mounts on `/srv/roam-photos` and uses the folder `Roam-Photos`. Nothing on the drive is erased. The database stays on the SD card (`/var/lib/roam-apps/photos-db`), because Postgres needs a Linux file system. If the drive is missing at a start, Roam-Photos stays off (**USB drive missing**) rather than filling the SD card.
+- **Settings it gets:** no face or object recognition (Immich's machine-learning container is not installed; too heavy for a Pi), no check for new Immich versions (Roam updates it), no online map tiles, and Immich's nightly database backup on, next to the photos. Before an update restarts it with a new Immich version, the Pi saves another copy of the database there (`backups/roam-before-<version>.sql.gz`).
+- **Warnings on the Apps page:** free space, FAT32's 4 GB file limit, and power: on a Pi 5 without a 5 V / 5 A supply, the USB ports share 600 mA, and a bus-powered hard disk can drop off while it spins up. The card says so for a hard disk, and counts the times the USB ports hit their limit.
+- **Only copy:** unless you keep another copy (for example, copy the drive to a computer now and then), a failed drive loses the photos on it.
+- **Turn off** stops it (Immich, its database and Redis); photos and the account stay. To start over with a new account (photos stay on the drive): `sudo systemctl stop roam-apps && sudo rm -f /var/lib/roam-apps/photos/setup-done && sudo find /var/lib/roam-apps/photos-db -mindepth 1 -delete && sudo systemctl start roam-apps`, then turn it on again.
+- **Jobs one at a time:** thumbnails and file details are made one file at a time, so a big first sync is slower but Immich's memory stays around 1 GB on a 4 GB Pi.
+
+**Tested** on a Pi 5 4 GB (1.0.17, 2026-12-08, 3 A supply, Samsung FIT flash drive): turned on from the Apps page in 3½ minutes including the download; the account was the only one, a second admin sign-up was refused, the setup address was closed afterwards and the settings applied. The iPhone app backed up photos and videos (84 items) with no restarts, no under-voltage or USB over-current, at least 1.4 GB of memory left during the sync and the processor at most 67 °C. Off, on again and a missing drive at start tested in Docker on a PC.
 
 ## How it fits together
 
@@ -512,7 +543,8 @@ The router's **Dashboard** gets an **Apps** card showing whether Games, Plex and
                               │   192.168.8.1            └─ lanhost ═══ rhost (Pi OS, 192.168.8.2)
                                                                           ├─ RomM  :80
                                                                           ├─ Plex  :32400
-                                                                          └─ Jellyfin :8096
+                                                                          ├─ Jellyfin :8096
+                                                                          └─ Roam-Photos :2283
 ```
 
 - **The host is a LAN client.** Its internet goes through the router, so the router's firewall, VPN, kill switch and encrypted DNS also cover the Pi and its apps.
@@ -524,19 +556,20 @@ The router's **Dashboard** gets an **Apps** card showing whether Games, Plex and
 
 ## Ready-to-flash image (easiest)
 
-`output/roam-host-pi4-<date>.img.xz` (for the Pi 4 and the Pi 5, despite its name) is Raspberry Pi OS Lite (64-bit, trixie) with everything bundled: the router, RomM, Plex, Jellyfin and all the packages they need. It needs no Internet to set up.
+`output/roam-host-<version>.img.xz` (for the Pi 4 and the Pi 5) is Raspberry Pi OS Lite (64-bit, trixie) with everything bundled: the router, RomM, Plex, Jellyfin and all the packages they need. It needs no Internet to set up.
 
 1. **Flash it** to an SD card of 8 GB or more. In Raspberry Pi Imager choose "Use custom" (or use `xz -dc … | sudo dd of=/dev/sdX bs=4M`). Don't apply OS customisation: the image already has cloud-init settings on the boot partition (`user-data`: user `roam`, hostname `roam-host`, SSH by key only). **For SSH access, add your public key to `user-data` on the boot partition before the first boot** (instructions are in the file); then `ssh roam@192.168.8.2`. Builds use `src/host-image/boot/user-data` if you create one (it is not in git, since it holds your key), otherwise the template `user-data.example`.
 2. **Boot the Pi.** The first start takes about 5–10 minutes:
    1. The SD card's root partition is expanded.
    2. The bundled packages are installed.
    3. **The router starts.** http://192.168.8.1 works from a device plugged into the Ethernet port. Wi-Fi stays off until you set it up there (see First start).
-   4. The app images are loaded, and RomM starts. Plex and Jellyfin are installed but stay off until you link or turn them on (steps 4 and 5).
+   4. The app images are loaded, and RomM starts. Plex and Jellyfin are installed but stay off until you link or turn them on (steps 4 and 5). Roam-Photos is downloaded only when you turn it on (step 6).
 
    While this runs, the router's Dashboard shows **"Setting up"** with the current step. The log is in `/var/log/roam-firstboot.log`. If something fails, the setup runs again at the next boot.
 3. **Optional:** options for `install.sh` can go in `roam-options.txt` on the boot partition, on one line, e.g. `--plex-claim claim-xxxx`.
 4. **Link Plex to your Plex account** (once): Apps › Plex › **Link your Plex account**. Get a code at https://plex.tv/claim (valid 4 minutes), paste it, and the Pi starts Plex and links it (the first start takes a minute or two); then add libraries in Plex. Until then Plex shows **Off until linked** and isn't running: an unlinked Plex server can be taken over by anyone who reaches it. If linking fails, Plex is stopped again.
 5. **Jellyfin (optional):** Apps › Jellyfin › **Turn on Jellyfin**, then choose a user name and password. In about half a minute the Pi sets Jellyfin up with that account (remote access off) and adds Movies, TV Shows and Music libraries from the same media folders Plex uses (read-only). Sign in at http://jellyfin.lan:8096 or with the Jellyfin app. Unlike Plex it needs no online account and works with no Internet at all. **Turn off** stops it and frees its memory (about 200–400 MB); the account and libraries stay. To start over with a new account: `sudo systemctl stop roam-apps && sudo find /var/lib/roam-apps/jellyfin -mindepth 2 -delete && sudo systemctl start roam-apps`.
+6. **Roam-Photos (optional):** plug a USB drive into the Pi, then Apps › Roam-Photos › **Turn on Roam-Photos** and choose an email, name and password. See [Roam-Photos](#roam-photos-your-own-photo-backup).
 
 **If Games stays "Starting / stopped"** while Plex runs (an image built before 26 Nov 2026), the game database's one-time setup timed out. If you haven't created a RomM account yet, reset it on the Pi: `sudo systemctl stop roam-apps && sudo find /var/lib/roam-apps/romm-db -mindepth 1 -delete && sudo systemctl start roam-apps`, then allow about 3 minutes. Newer images set up and check the database before starting the apps.
 

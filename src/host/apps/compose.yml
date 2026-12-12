@@ -1,7 +1,9 @@
 # Roam apps (run on the Roam host next to the router container).
-# Reachable only from the router's own LAN: http://games.lan, http://plex.lan:32400/web
-# and http://jellyfin.lan:8096
+# Reachable only from the router's own LAN: http://games.lan, http://plex.lan:32400/web,
+# http://jellyfin.lan:8096 and http://photos.lan:2283 (Roam-Photos)
 # Image versions are pinned (tested together); Dependabot proposes updates.
+# Images marked "# on-demand: <profile>" are not in the ready-to-flash image: the Pi
+# downloads them when that app is first turned on (apps-images).
 name: roam-apps
 
 services:
@@ -78,3 +80,58 @@ services:
       - ${MEDIA}:/media:ro
     ports:
       - "${JELLYFIN_BIND:-${HOST_IP}}:8096:8096"
+
+  # Roam-Photos: Immich, a photo and video library the Immich phone apps back up to.
+  # Started only once the owner turned it on from the Apps page (COMPOSE_PROFILES has
+  # photos; photos-gate / photos-setup). The first account created becomes the admin:
+  # photos-setup creates it while Immich is reachable from the host only (PHOTOS_BIND=
+  # 127.0.0.1, PHOTOS_ALLOW_SETUP=true); otherwise sign-up is switched off entirely.
+  # Photos are kept on a USB drive (PHOTOS); the database on the SD card (APPDATA): Postgres
+  # needs a Linux file system, and USB drives usually come as exFAT or NTFS.
+  # Face and object recognition (Immich's machine-learning container) is not installed.
+  # Versions as in Immich's own docker-compose.yml for the same release.
+  photos:
+    profiles: [ photos ]
+    image: ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd # on-demand: photos
+    restart: unless-stopped
+    depends_on:
+      photos-db:
+        condition: service_healthy
+      photos-redis:
+        condition: service_healthy
+    environment:
+      DB_HOSTNAME: photos-db
+      DB_USERNAME: immich
+      DB_PASSWORD: ${PHOTOS_DB_PASSWORD:-}
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: photos-redis
+      IMMICH_ALLOW_SETUP: ${PHOTOS_ALLOW_SETUP:-false}
+      TZ: ${TZ}
+    volumes:
+      - ${PHOTOS:-/nonexistent}:/data
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "${PHOTOS_BIND:-${HOST_IP}}:2283:2283"
+
+  photos-db:
+    profiles: [ photos ]
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23 # on-demand: photos
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PHOTOS_DB_PASSWORD:-}
+      POSTGRES_USER: immich
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - ${APPDATA}/photos-db:/var/lib/postgresql/data
+    shm_size: 128mb
+
+  photos-redis:
+    profiles: [ photos ]
+    image: valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd # on-demand: photos
+    restart: unless-stopped
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 20

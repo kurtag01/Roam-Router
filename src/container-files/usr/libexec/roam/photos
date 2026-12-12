@@ -1,0 +1,37 @@
+#!/bin/sh
+# Roam: turn Roam-Photos (Immich) on the Roam host on or off (Apps page).
+#   photos on [<email> <name> <password>]   the admin account, needed the first time
+#   photos off
+#   photos status                           progress of the last request, drive and power
+# Roam-Photos stays off until turned on: the first account created in Immich becomes its
+# admin. This hands the request to the host (/etc/roam-photos-request, mode 600), which
+# downloads it the first time and creates that account before anyone else can reach it
+# (host: photos-setup).
+# Prints JSON: {"ok":true} / {"ok":false,"error":"..."}
+# status: {"state":"off|starting|on|missing|failed","error","step","setup",drive:{...},power:{...}}
+
+S=/etc/roam-photos-status
+R=/etc/roam-photos-request
+fail() { printf '{"ok":false,"error":"%s"}\n' "$1"; exit 0; }
+
+case "$1" in
+status)
+	[ -s $S ] && head -n 1 $S || echo '{"state":"off","error":"","setup":false}'
+	exit 0 ;;
+on|off) ;;
+*) fail 'Unknown command.' ;;
+esac
+grep -q '"state":"starting"' $S 2>/dev/null && [ $(( $(date +%s) - $(sed -n 's/.*"time":\([0-9]*\).*/\1/p' $S) )) -lt 2800 ] &&
+	fail 'Roam-Photos is already being started. Wait for it to finish.'
+if [ "$1" = on ] && [ -n "$2$3$4" ]; then
+	echo "$2" | grep -qE '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$' && [ ${#2} -le 100 ] || fail 'Enter a valid email address (it is only used to sign in).'
+	[ -n "$3" ] && [ ${#3} -le 64 ] || fail 'Enter a name of up to 64 characters.'
+	[ ${#4} -ge 8 ] && [ ${#4} -le 128 ] || fail 'Choose a password of 8 to 128 characters.'
+	case "$3$4" in *[[:cntrl:]]*) fail 'The name and password cannot contain control characters.' ;; esac
+fi
+# (starting: the Apps page waits for the host, which then reports its own steps)
+setup=false; grep -q '"setup":true' $S 2>/dev/null && setup=true
+[ "$1" = on ] && printf '{"state":"starting","error":"","step":"Waiting for the Pi","setup":%s,"time":%s}\n' "$setup" "$(date +%s)" > $S
+( umask 077; printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "$4" > $R.tmp ) && mv $R.tmp $R
+logger -t roam "Roam-Photos: $1 requested"
+echo '{"ok":true}'

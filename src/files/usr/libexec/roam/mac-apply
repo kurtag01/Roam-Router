@@ -19,6 +19,9 @@ case "$want" in ''|random) ;; *) echo "$want" | grep -qiE '^([0-9a-f]{2}:){5}[0-
 		sleep 1; i=$((i + 1))
 	done
 	[ $i -lt 90 ] || exit 0
+	# Repeater: a changed choice also forgets the Random addresses kept per network, so
+	# choosing Random gives a new one.
+	[ "$sid" = wwan ] && /usr/libexec/roam/wwan-mac forget
 	sleep 3
 	radio=$(uci -q get "wireless.$sid.device")
 	[ -n "$radio" ] || exit 0

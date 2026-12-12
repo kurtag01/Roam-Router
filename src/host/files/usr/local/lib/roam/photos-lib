@@ -1,0 +1,123 @@
+#!/bin/bash
+# Roam-Photos (Immich): shared by photos-gate and photos-setup (sourced).
+# Photos are kept on a USB drive, never on the SD card (an SD card is small and wears
+# out). The drive is either the one the apps were installed with (/srv/roam, install.sh
+# --usb) or any USB drive with a file system, which photos-setup mounts on /srv/roam-photos.
+# Its path is PHOTOS in /opt/roam-apps/.env; the database stays on the SD card (APPDATA).
+
+A=/opt/roam-apps; ENV=$A/.env; D=/var/lib/roam-apps/photos
+R=/var/lib/lxc/roam/rootfs/etc
+STATUS=$R/roam-photos-status
+LOCK=/opt/roam-setup/apps/images.lock
+MNT=/srv/roam-photos
+
+env_get() { sed -n "s/^$1=//p" "$ENV" 2>/dev/null | tail -n 1; }
+env_set() {   # env_set <name> <value>
+	if grep -q "^$1=" "$ENV"; then sed -i "s|^$1=.*|$1=$2|" "$ENV"; else echo "$1=$2" >> "$ENV"; fi
+}
+compose() { (cd $A && docker compose "$@") >/dev/null 2>&1; }
+set_up() { [[ -e $D/setup-done ]]; }
+
+# The mount point holding the photos folder, and whether it is a mounted drive (not a
+# folder left on the SD card because the drive is missing).
+photos_dir() { env_get PHOTOS; }
+drive_mounted() {
+	local p
+	p=$(photos_dir); [[ -n $p ]] || return 1
+	case "$p" in /srv/roam/*) mountpoint -q /srv/roam ;; $MNT/*) mountpoint -q $MNT ;; *) return 1 ;; esac
+}
+
+# find_drive: a USB partition (or partitionless USB disk) with a file system, the one with
+# the most free room. Prints "<device> <fstype> <uuid>". Never formats anything.
+find_drive() {
+	lsblk -J -b -o NAME,PATH,TYPE,TRAN,FSTYPE,UUID,MOUNTPOINT,SIZE,FSAVAIL 2>/dev/null | python3 -c '
+import json, sys
+ok = {"ext4", "ext3", "exfat", "vfat", "ntfs", "btrfs", "xfs"}
+best = None
+def walk(devs, usb):
+    global best
+    for d in devs:
+        u = usb or d.get("tran") == "usb"
+        if u and d.get("fstype") in ok and d.get("uuid") and d.get("mountpoint") in (None, "/srv/roam-photos"):
+            room = int(d.get("fsavail") or d.get("size") or 0)
+            if best is None or room > best[0]:
+                best = (room, d["path"], d["fstype"], d["uuid"])
+        walk(d.get("children") or [], u)
+walk(json.load(sys.stdin).get("blockdevices", []), False)
+if best: print(best[1], best[2], best[3])
+'
+}
+
+# use_drive: make sure the photos folder is on a mounted USB drive; sets PHOTOS. Returns
+# a message on stdout and 1 when there is none.
+use_drive() {
+	local dev fst uuid opts puid pgid
+	if mountpoint -q /srv/roam; then
+		env_set PHOTOS /srv/roam/photos; mkdir -p /srv/roam/photos; return 0
+	fi
+	if [[ $(photos_dir) == $MNT/* ]] && { mountpoint -q $MNT || mount $MNT 2>/dev/null; }; then
+		mkdir -p "$(photos_dir)"; return 0
+	fi
+	read -r dev fst uuid < <(find_drive)
+	[[ -n ${dev:-} ]] || { echo 'Plug in a USB drive for your photos (any drive with a file system: exFAT, NTFS or ext4), then try again. Photos are not kept on the SD card.'; return 1; }
+	puid=$(env_get PUID); pgid=$(env_get PGID)
+	opts="nofail,x-systemd.device-timeout=10s"
+	case "$fst" in
+		vfat|exfat) opts="$opts,uid=${puid:-1000},gid=${pgid:-1000},umask=002" ;;
+		ntfs) fst=ntfs3; opts="$opts,uid=${puid:-1000},gid=${pgid:-1000},umask=002" ;;
+	esac
+	mkdir -p $MNT
+	sed -i "\| $MNT |d" /etc/fstab
+	echo "UUID=$uuid $MNT $fst $opts 0 2" >> /etc/fstab
+	systemctl daemon-reload
+	mountpoint -q $MNT || mount $MNT 2>/dev/null || { echo "The USB drive ($dev) could not be mounted."; return 1; }
+	mkdir -p $MNT/Roam-Photos || { echo "The USB drive ($dev) is read-only."; return 1; }
+	env_set PHOTOS $MNT/Roam-Photos
+	logger -t roam "Roam-Photos: photos are kept on $dev ($fst), mounted on $MNT"
+}
+
+# status <state> [<error>] [<step>]: JSON for the router's Apps page, with the drive and
+# the power supply (a bus-powered hard disk on a Pi 5 without a 5 A supply drops off USB).
+status() {
+	[[ -d $R ]] || return 0
+	STATE=$1 ERR=${2:-} STEP=${3:-} SETUP=$(set_up && echo 1 || echo 0) PDIR=$(photos_dir) \
+	MOUNTED=$(drive_mounted && echo 1 || echo 0) OC=$(journalctl -k -b 2>/dev/null | grep -c 'over-current change' || true) \
+	python3 - "$STATUS" <<'PY'
+import json, os, re, sys, time, subprocess
+st = {"state": os.environ["STATE"], "error": os.environ["ERR"], "step": os.environ["STEP"],
+      "setup": os.environ["SETUP"] == "1", "time": int(time.time())}
+drive = {"mounted": os.environ["MOUNTED"] == "1", "path": os.environ["PDIR"]}
+if drive["mounted"] and drive["path"]:
+    try:
+        s = os.statvfs(drive["path"])
+        drive["size"] = s.f_blocks * s.f_frsize
+        drive["free"] = s.f_bavail * s.f_frsize
+        src = subprocess.run(["findmnt", "-no", "SOURCE,FSTYPE", "-T", drive["path"]], capture_output=True, text=True).stdout.split()
+        if src:
+            drive["fs"] = src[1] if len(src) > 1 else ""
+            disk = subprocess.run(["lsblk", "-no", "PKNAME", src[0]], capture_output=True, text=True).stdout.strip() or os.path.basename(src[0])
+            for k, f in (("hdd", f"/sys/block/{disk}/queue/rotational"), ("model", f"/sys/block/{disk}/device/model")):
+                try:
+                    v = open(f).read().strip()
+                    drive[k] = (v == "1") if k == "hdd" else v
+                except OSError:
+                    pass
+            # USB bridges often report flash drives and SSDs as spinning disks: trust the model name
+            if drive.get("hdd") and re.search(r"flash|fit|cruzer|ultra|stick|thumb|datatraveler|jumpdrive|pen ?drive|ssd|nvme|extreme|t[579]\b", drive.get("model", ""), re.I):
+                drive["hdd"] = False
+    except OSError:
+        pass
+st["drive"] = drive
+power = {"overcurrent": int(os.environ.get("OC") or 0)}
+try:  # Pi 5: what the power supply announced (5000 = 5 A); not there on other boards
+    power["max_current"] = int.from_bytes(open("/proc/device-tree/chosen/power/max_current", "rb").read()[:4], "big")
+except OSError:
+    pass
+st["power"] = power
+tmp = sys.argv[1] + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(st, f, separators=(",", ":"))
+    f.write("\n")
+os.replace(tmp, sys.argv[1])
+PY
+}

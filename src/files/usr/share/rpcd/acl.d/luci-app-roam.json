@@ -129,6 +129,9 @@
     "/usr/libexec/roam/jellyfin": [
      "exec"
     ],
+    "/usr/libexec/roam/photos": [
+     "exec"
+    ],
     "/usr/libexec/roam/update": [
      "exec"
     ],

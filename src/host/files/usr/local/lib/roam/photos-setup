@@ -1,0 +1,126 @@
+#!/bin/bash
+# Turn Roam-Photos (Immich) on or off, asked for by the router's Apps page: it writes
+# /etc/roam-photos-request inside the router (mode 600):
+#   line 1: on | off
+#   lines 2-4 (first time only): the admin account's email, name and password
+# The first time: the photos go on a USB drive (photos-lib), Immich's images are
+# downloaded (about 1 GB; not in the ready-to-flash image), and Immich starts reachable
+# from this Pi only, with sign-up allowed. The admin account is created here, then:
+#  - face and object recognition off (its container is not installed)
+#  - no check for new Immich versions (Roam updates it) and no online map tiles
+#  - Immich's nightly database backup on (next to the photos)
+#  - thumbnails and metadata one file at a time (less memory; the first sync is slower)
+# and only then does it open to the router's LAN, with sign-up switched off.
+# Result for the Apps page: /etc/roam-photos-status inside the router.
+. /usr/local/lib/roam/photos-lib
+REQ=$R/roam-photos-request
+
+mapfile -t req < <(head -c 800 "$REQ" 2>/dev/null); rm -f "$REQ"
+action=${req[0]:-}; email=${req[1]:-}; name=${req[2]:-}; pass=${req[3]:-}
+unset 'req'
+
+L=http://127.0.0.1:2283
+fail() {   # fail <message>: back to off (a half-done first setup's database is wiped; photos never)
+	compose rm -sf photos photos-db photos-redis
+	/usr/local/lib/roam/apps-profile off photos
+	local db; db=$(env_get APPDATA)
+	set_up || { [[ -n $db && -d $db/photos-db ]] && find "$db/photos-db" -mindepth 1 -delete; }
+	status failed "$1"; logger -t roam "Roam-Photos: $1"; exit 0
+}
+ping_ok() { curl -s -m 5 "$1/api/server/ping" 2>/dev/null | grep -q pong; }
+wait_api() {   # wait_api <base url>: the first start sets up the database (a few minutes)
+	local i; for i in $(seq 1 180); do ping_ok "$1" && return 0; sleep 2; done; return 1
+}
+api() {   # api <method> <path> [<json>] [<token>]: the answer in $BODY, the HTTP status in $CODE
+	local out
+	out=$(curl -s -m 60 -X "$1" -H 'Content-Type: application/json' ${4:+-H "Authorization: Bearer $4"} \
+		${3:+--data-binary "$3"} -w '\n%{http_code}' "$L/api$2")
+	CODE=${out##*$'\n'}; BODY=${out%$'\n'*}
+}
+have_images() {   # every Roam-Photos image is on the Pi already
+	local name digest profile
+	while read -r name digest profile; do
+		[[ ${profile:-} == photos ]] || continue
+		docker image inspect "$name" >/dev/null 2>&1 || return 1
+	done < "$LOCK"
+}
+jstr() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+
+[[ -f $ENV ]] || { status failed 'The apps are not installed on this Pi.'; exit 0; }
+mkdir -p "$D"
+
+if [[ $action == off ]]; then
+	touch "$D/off"
+	compose rm -sf photos photos-db photos-redis
+	/usr/local/lib/roam/apps-profile off photos
+	status off; logger -t roam "Roam-Photos turned off"
+	exit 0
+fi
+[[ $action == on ]] || { status failed 'Unknown request.'; exit 0; }
+
+status starting '' 'Finding the USB drive'
+msg=$(use_drive) || fail "$msg"
+rm -f "$D/off"
+
+# Its own database password (installs from before Roam-Photos have none yet).
+[[ -n $(env_get PHOTOS_DB_PASSWORD) ]] || env_set PHOTOS_DB_PASSWORD "$(openssl rand -hex 24)"
+APPDATA=$(env_get APPDATA); mkdir -p "$APPDATA/photos-db"
+
+[[ -s $LOCK ]] || fail 'This Pi does not list the app versions (update Roam first).'
+if ! have_images; then
+	status starting '' 'Downloading Roam-Photos (about 1 GB; a few minutes)'
+	/usr/local/lib/roam/apps-images pull "$LOCK" photos >/dev/null 2>&1 ||
+		fail 'Roam-Photos could not be downloaded. Check the Internet connection and try again.'
+	/usr/local/lib/roam/apps-images tag "$LOCK" photos >/dev/null 2>&1 || fail 'Roam-Photos could not be prepared after the download.'
+fi
+
+if ! set_up; then
+	# The router checks these too; check again here (they go into JSON).
+	[[ $email =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ && ${#email} -le 100 ]] || fail 'Enter a valid email address (it is only used to sign in).'
+	[[ -n $name && ${#name} -le 64 && ! $name =~ [[:cntrl:]] ]] || fail 'Enter a name of up to 64 characters.'
+	(( ${#pass} >= 8 && ${#pass} <= 128 )) || fail 'Choose a password of 8 to 128 characters.'
+	[[ $pass =~ [[:cntrl:]] ]] && fail 'The password cannot contain control characters.'
+	# A fresh database (photos already on the drive are left alone).
+	compose rm -sf photos photos-db photos-redis
+	find "$APPDATA/photos-db" -mindepth 1 -delete
+	status starting '' 'Starting Roam-Photos for the first time (a few minutes)'
+	PHOTOS_BIND=127.0.0.1 PHOTOS_ALLOW_SETUP=true compose up -d --force-recreate photos ||
+		fail 'Roam-Photos could not be started on the Pi.'
+	wait_api $L || fail 'Roam-Photos did not start on the Pi. Try again in a few minutes.'
+
+	status starting '' 'Creating your account'
+	api POST /auth/admin-sign-up "{\"email\":$(jstr "$email"),\"name\":$(jstr "$name"),\"password\":$(jstr "$pass")}"
+	[[ $CODE == 201 || $CODE == 200 ]] || fail 'Roam-Photos did not accept the account (an account may already exist).'
+	api POST /auth/login "{\"email\":$(jstr "$email"),\"password\":$(jstr "$pass")}"
+	tok=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("accessToken",""))' "$BODY" 2>/dev/null)
+	unset pass BODY
+	[[ -n $tok ]] || fail 'Could not sign in to Roam-Photos with the new account.'
+	api GET /system-config '' "$tok"
+	[[ $CODE == 200 ]] || fail 'Could not read the Roam-Photos settings.'
+	cfg=$(python3 -c '
+import json, sys
+c = json.loads(sys.argv[1])
+c["machineLearning"]["enabled"] = False      # no face/object recognition on the Pi
+c["newVersionCheck"]["enabled"] = False      # Roam updates Immich
+c["map"]["enabled"] = False                  # the map loads tiles from the Internet
+c["backup"]["database"]["enabled"] = True    # nightly database backup next to the photos
+for j in ("thumbnailGeneration", "metadataExtraction"):  # one at a time: lower memory peaks on a 4 GB Pi
+    c["job"][j]["concurrency"] = 1
+print(json.dumps(c))' "$BODY") || fail 'Could not change the Roam-Photos settings.'
+	api PUT /system-config "$cfg" "$tok"
+	[[ $CODE == 200 ]] || fail 'Roam-Photos did not accept its settings.'
+	api POST /auth/logout '' "$tok"
+	unset tok
+	touch "$D/setup-done"
+	logger -t roam "Roam-Photos set up with its admin account"
+fi
+
+# Now open to the router's LAN (HOST_IP only), with sign-up switched off.
+status starting '' 'Opening Roam-Photos to your network'
+/usr/local/lib/roam/apps-profile on photos
+compose up -d --force-recreate photos || fail 'Roam-Photos could not be started on the Pi.'
+HIP=$(env_get HOST_IP)
+wait_api "http://${HIP:-192.168.8.2}:2283" || fail 'Roam-Photos did not start on the Pi. Try again in a few minutes.'
+status on
+logger -t roam "Roam-Photos turned on"
+exit 0

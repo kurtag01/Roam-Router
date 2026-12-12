@@ -1,0 +1,6 @@
+[Unit]
+Description=Roam: Roam-Photos status for the Apps page (USB drive, free room, power)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/roam/photos-gate status

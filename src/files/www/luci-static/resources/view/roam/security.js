@@ -20,6 +20,11 @@ const H = (n) => 'wildcard/' + n + '-onlydomains.txt';
 const ADB_STANDARD = [ H('pro') ];
 const ADB_STRICT = [ H('pro.plus'), H('tif.medium'), H('popupads'), H('native.amazon'), H('native.samsung'), H('native.roku'), H('native.lgwebos') ];
 const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ] });
+
+/* uci.save() reloads the config, and LuCI then counts the staged changes for its
+   "Unsaved Changes" bar. They are committed straight after, so count again (else the
+   bar stays, and opening it says there is nothing to apply). */
+function refreshChanges() { return L.resolveDefault(ui.changes.init(), null); }
 const callHostHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 
 const STANDARD = [ 'spamhaus', 'feodo', 'hagezi', 'threatview' ];
@@ -92,7 +97,7 @@ return view.extend({
 		else uci.unset('banip', 'global', 'ban_country');
 		const inout = L.toArray(uci.get('banip', 'global', 'ban_feedinout'));
 		if (inout.indexOf('country') < 0) uci.set('banip', 'global', 'ban_feedinout', inout.concat([ 'country' ]));
-		return uci.save().then(() => callUciCommit('banip')).then(() => fs.exec(HELPER, [ 'apply' ])).then((r) => {
+		return uci.save().then(() => callUciCommit('banip')).then(refreshChanges).then(() => fs.exec(HELPER, [ 'apply' ])).then((r) => {
 			if (r.code != 0) throw new Error(r.stderr || 'banIP could not be started');
 			rc.note(on ? 'Saved. The block lists are being downloaded; this takes a few seconds.' : 'Threat blocking is off.', 'info');
 			return this.poll(on ? 12 : 1);
@@ -267,7 +272,7 @@ return view.extend({
 			uci.set('adblock', 'global', 'adb_feed', [ 'hagezi' ]);
 			uci.set('adblock', 'global', 'adb_hag_feed', (this.adbLevel == 'strict' ? ADB_STRICT : ADB_STANDARD).slice());
 		}
-		return uci.save().then(() => callUciCommit('adblock')).then(() => fs.exec(ADB, [ 'apply' ])).then((r) => {
+		return uci.save().then(() => callUciCommit('adblock')).then(refreshChanges).then(() => fs.exec(ADB, [ 'apply' ])).then((r) => {
 			if (r.code != 0) throw new Error(r.stderr || 'Ad blocking could not be started');
 			rc.note(on ? 'Saved. The block lists are being downloaded; this can take a minute.' : 'Ad blocking is off.', 'info');
 			return this.adbPoll(on ? 30 : 1);
@@ -364,7 +369,7 @@ return view.extend({
 		])) : [ E('li', { 'class': 'roam-muted' }, [ 'Nothing has touched the tripwire.' ]) ]);
 		const save = () => {
 			uci.set('roam', 'tripwire', 'enabled', s.input.checked ? '1' : '0');
-			return uci.save().then(() => callUciCommit('roam')).then(() => fs.exec(TRIP, [ 'apply' ])).then((r) => {
+			return uci.save().then(() => callUciCommit('roam')).then(refreshChanges).then(() => fs.exec(TRIP, [ 'apply' ])).then((r) => {
 				if (r.code != 0) throw new Error(r.stderr || 'failed');
 				rc.note(s.input.checked ? 'The tripwire is on.' : 'The tripwire is off.', 'info');
 			}).catch((e) => rc.note('Saving failed: ' + ((e && e.message) || e), 'danger'));

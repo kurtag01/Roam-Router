@@ -30,7 +30,7 @@ uci set network.wan6.disabled='1'
 uci commit network
 
 # Names for the apps on the host.
-for n in games plex jellyfin host; do
+for n in games plex jellyfin photos host; do
 	uci -q get dhcp.roam_$n >/dev/null && continue
 	uci set dhcp.roam_$n=domain
 	uci set dhcp.roam_$n.name="$n"

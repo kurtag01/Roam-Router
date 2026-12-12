@@ -13,6 +13,11 @@ const S = 'notify';
 const NOTIFY = '/usr/libexec/roam/notify';
 const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ] });
 
+/* uci.save() reloads the config, and LuCI then counts the staged changes for its
+   "Unsaved Changes" bar. They are committed straight after, so count again (else the
+   bar stays, and opening it says there is nothing to apply). */
+function refreshChanges() { return L.resolveDefault(ui.changes.init(), null); }
+
 const EVENTS = [
 	[ 'device', 'New devices', 'A device joins your Wi-Fi or guest network for the first time.' ],
 	[ 'vpn', 'VPN', 'The VPN drops for more than a minute, and when it reconnects.' ],
@@ -122,7 +127,7 @@ return view.extend({
 	save(quiet) {
 		try { this.collect(); }
 		catch (e) { rc.note(String(e), 'warning'); return Promise.resolve(false); }
-		return uci.save().then(() => callUciCommit('roam')).catch((e) => {
+		return uci.save().then(() => callUciCommit('roam')).then(refreshChanges).catch((e) => {
 			rc.note('Saving failed: ' + ((e && e.message) || e), 'danger');
 			throw e;
 		}).then(() => {

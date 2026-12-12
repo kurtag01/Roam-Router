@@ -1,0 +1,9 @@
+[Unit]
+Description=Roam: watch for Roam-Photos on/off requests from the router's Apps page
+
+[Path]
+PathExists=/var/lib/lxc/roam/rootfs/etc/roam-photos-request
+Unit=roam-photos.service
+
+[Install]
+WantedBy=multi-user.target

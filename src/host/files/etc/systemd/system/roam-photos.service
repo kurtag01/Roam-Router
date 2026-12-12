@@ -1,0 +1,11 @@
+[Unit]
+Description=Roam: turn Roam-Photos on (first time: download it and create its admin account) or off
+After=roam-apps.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/roam/photos-setup
+# A request that fails must not re-trigger the path unit in a loop.
+ExecStopPost=/bin/rm -f /var/lib/lxc/roam/rootfs/etc/roam-photos-request
+# The first time includes a download of about 1 GB.
+TimeoutStartSec=45min

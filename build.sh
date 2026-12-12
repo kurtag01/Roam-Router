@@ -42,11 +42,13 @@ if [[ $MODE == host-bundle ]]; then
   [[ -f $PUBKEY ]] && cp "$PUBKEY" "$OUT/release.pub"
   # The app images are pinned by digest in src/host/apps/compose.yml. The Pi gets a
   # compose.yml with plain versions plus images.lock with the digests (see apps-images).
+  # "# on-demand: <profile>" after an image: a third field, so that image is left out of
+  # the ready-to-flash image and downloaded when the app is first turned on.
   DCOMPOSE="$HERE/src/host/apps/compose.yml"
-  sed -nE 's/^ *image: *([^@ ]+)@(sha256:[0-9a-f]{64}) *$/\1 \2/p' "$DCOMPOSE" > "$OUT/apps/images.lock"
+  sed -nE 's/^ *image: *([^@ ]+)@(sha256:[0-9a-f]{64}) *(# *on-demand: *([a-z]+))? *$/\1 \2 \4/p' "$DCOMPOSE" | sed 's/ *$//' > "$OUT/apps/images.lock"
   [[ $(grep -cE '^ *image:' "$DCOMPOSE") == $(wc -l < "$OUT/apps/images.lock") ]] ||
-    { echo "every image in src/host/apps/compose.yml must be name:version@sha256:digest" >&2; exit 1; }
-  sed -i -E 's/^( *image: *[^@ ]+)@sha256:[0-9a-f]{64} *$/\1/' "$OUT/apps/compose.yml"
+    { echo "every image in src/host/apps/compose.yml must be name:version@sha256:digest [# on-demand: <profile>]" >&2; exit 1; }
+  sed -i -E 's/^( *image: *[^@ ]+)@sha256:[0-9a-f]{64}( *#.*)? *$/\1\2/' "$OUT/apps/compose.yml"
   (cd "$HERE/output" && tar -czf roam-host.tar.gz roam-host && sha256sum roam-host.tar.gz > roam-host.tar.gz.sha256)
   echo "Done: $OUT and output/roam-host.tar.gz"; exit 0
 fi
@@ -70,12 +72,14 @@ if [[ $MODE == host-image ]]; then
   DK="docker --context default"; $DK info >/dev/null 2>&1 || DK=docker
   LOCK="$HERE/output/roam-host/apps/images.lock"
   [[ -s $LOCK ]] || { echo "run ./build.sh host-bundle first" >&2; exit 1; }
-  IMAGES=$(cut -d' ' -f1 "$LOCK")
+  # (not the on-demand ones: those have a third field and are downloaded when first used)
+  IMAGES=$(awk 'NF == 2 { print $1 }' "$LOCK")
   B="$PI/bundle"; rm -rf "$B"; mkdir -p "$B"
   cp -r "$HERE/output/roam-host/." "$B/"
   cp "$HERE/src/host-image/firstboot.sh" "$HERE/src/host-image/roam-firstboot.service" "$B/"
   echo "Fetching app images (arm64): $IMAGES"
-  while read -r name digest; do
+  while read -r name digest ondemand; do
+    [[ -z ${ondemand:-} ]] || continue
     $DK pull -q --platform linux/arm64 "${name%:*}@$digest" </dev/null >/dev/null
     $DK tag "${name%:*}@$digest" "$name"
   done < "$LOCK"
@@ -88,7 +92,7 @@ if [[ $MODE == host-image ]]; then
   cp "$SB/meta-data" "$BOOTF/"
   if [[ -f $SB/user-data ]]; then cp "$SB/user-data" "$BOOTF/"; else cp "$SB/user-data.example" "$BOOTF/user-data"; fi
   [[ -f $SB/roam-options.txt ]] && cp "$SB/roam-options.txt" "$BOOTF/"
-  OUTIMG="roam-host-pi4-$ROAM_VERSION.img"
+  OUTIMG="roam-host-$ROAM_VERSION.img"
   # Root needed only for loop-mounting the image: done inside a throw-away container.
   $DK run --rm --platform linux/amd64 --privileged -e OWNER="$(id -u):$(id -g)" -v "$PI:/pi" -v "$HERE/src/host-image:/mk:ro" -v "$BOOTF:/bootf:ro" \
      debian:trixie-slim /mk/make-image.sh /pi/base.img "/pi/$OUTIMG" /pi/bundle /bootf
@@ -109,7 +113,7 @@ if [[ $MODE == release ]]; then
     cp "$HERE"/output/openwrt-$VER-roam-*-rpi-$n-squashfs-sysupgrade.img.gz "$R/roam-$V-rpi$n-sysupgrade.img.gz"
   done
   cp "$HERE/output/roam-host.tar.gz" "$R/roam-host-$V.tar.gz"
-  cp "$HERE/output/roam-host-pi4-$V.img.xz" "$R/"
+  cp "$HERE/output/roam-host-$V.img.xz" "$R/"
   cat > "$R/roam-release.json" <<EOT
 {
   "version": "$V",
@@ -124,7 +128,7 @@ if [[ $MODE == release ]]; then
     "rpi5": "roam-$V-rpi5-sysupgrade.img.gz",
     "rpi5-factory": "roam-$V-rpi5-factory.img.gz",
     "host": "roam-host-$V.tar.gz",
-    "host-image": "roam-host-pi4-$V.img.xz"
+    "host-image": "roam-host-$V.img.xz"
   }
 }
 EOT

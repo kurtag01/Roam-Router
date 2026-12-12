@@ -10,6 +10,11 @@
    /usr/libexec/roam/update). Never installs stock OpenWrt, which would remove Roam. */
 
 const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ] });
+
+/* uci.save() reloads the config, and LuCI then counts the staged changes for its
+   "Unsaved Changes" bar. They are committed straight after, so count again (else the
+   bar stays, and opening it says there is nothing to apply). */
+function refreshChanges() { return L.resolveDefault(ui.changes.init(), null); }
 const RUNNING = [ 'requested', 'downloading', 'verifying', 'installing', 'restarting' ];
 const DEVICE = {
 	rpi4: 'Raspberry Pi 4 (standalone router)',
@@ -48,7 +53,7 @@ return view.extend({
 		const auto = E('input', { 'type': 'checkbox', 'role': 'switch', 'checked': uci.get('roam', 'update', 'auto') != '0' ? '' : null,
 			'change': (ev) => {
 				uci.set('roam', 'update', 'auto', ev.target.checked ? '1' : '0');
-				return uci.save().then(() => callUciCommit('roam')).catch(() => {});
+				return uci.save().then(() => callUciCommit('roam')).then(refreshChanges).catch(() => {});
 			} });
 
 		const pill = running ? [ 'Updating', 'warn' ] : i.error ? [ 'Check failed', 'bad' ] : newer ? [ 'Update available', 'warn' ]

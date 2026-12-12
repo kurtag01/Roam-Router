@@ -1,0 +1,5 @@
+#!/bin/sh
+# Repeater connected: keep its Random MAC address for this network, or choose a new one
+# if this is other equipment with the same network name (/usr/libexec/roam/wwan-mac).
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = wwan ] || exit 0
+( sleep 3; /usr/libexec/roam/wwan-mac check ) </dev/null >/dev/null 2>&1 &

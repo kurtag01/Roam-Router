@@ -14,6 +14,11 @@ const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', par
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
 const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ] });
 
+/* uci.save() reloads the config, and LuCI then counts the staged changes for its
+   "Unsaved Changes" bar. They are committed straight after, so count again (else the
+   bar stays, and opening it says there is nothing to apply). */
+function refreshChanges() { return L.resolveDefault(ui.changes.init(), null); }
+
 /* Shared password rules (also used by the first-run page): plain script, not a LuCI module. */
 function loadRules() {
 	if (window.RoamPassword) return Promise.resolve();
@@ -66,7 +71,7 @@ return view.extend({
 				p1.value = p2.value = ''; sugg.hidden = true; update();
 				rc.note('Admin password changed. It is also the password for SSH (user "root").', 'info');
 				uci.set('roam', 'main', 'strong_password', strict.checked ? '1' : '0');
-				return uci.save().then(() => L.resolveDefault(callUciCommit('roam')));
+				return uci.save().then(() => L.resolveDefault(callUciCommit('roam'))).then(refreshChanges);
 			});
 		};
 		update();

@@ -16,6 +16,11 @@
 
 const callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: [ 'config' ] });
 
+/* uci.save() reloads the config, and LuCI then counts the staged changes for its
+   "Unsaved Changes" bar. They are committed straight after, so count again (else the
+   bar stays, and opening it says there is nothing to apply). */
+function refreshChanges() { return L.resolveDefault(ui.changes.init(), null); }
+
 const IFACE = 'wgclient', PEER = 'wgclient_peer', TP = 'teleport';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const INVITE = new RegExp('^(?:https?://teleport\\.ui\\.link/)?(' + UUID + ')/?$', 'i');
@@ -523,7 +528,7 @@ return view.extend({
 				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ',
 				E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, () => {
 					if (sel.value) uci.set('roam', 'main', 'vpn_company', sel.value); else uci.unset('roam', 'main', 'vpn_company');
-					return uci.save().then(() => callUciCommit('roam')).then(() => ui.hideModal());
+					return uci.save().then(() => callUciCommit('roam')).then(refreshChanges).then(() => ui.hideModal());
 				}) }, [ 'Save' ])
 			])
 		]);

@@ -82,7 +82,8 @@ sed -i "s/@ETH@/$ETH/g" /etc/NetworkManager/conf.d/90-roam.conf
 chmod 755 /usr/local/lib/roam/lxc-start-host /usr/local/lib/roam/lxc-stop-host /usr/local/lib/roam/host-link /usr/local/lib/roam/roam-hotplug \
 	/usr/local/lib/roam/clock-jump /usr/local/lib/roam/roam-update /usr/local/lib/roam/apps-images \
 	/usr/local/lib/roam/plex-gate /usr/local/lib/roam/plex-link /usr/local/lib/roam/apps-profile \
-	/usr/local/lib/roam/jellyfin-gate /usr/local/lib/roam/jellyfin-setup
+	/usr/local/lib/roam/jellyfin-gate /usr/local/lib/roam/jellyfin-setup \
+	/usr/local/lib/roam/photos-gate /usr/local/lib/roam/photos-setup
 # Settings the updater (roam-update) reuses; other lines (e.g. ROAM_UPDATE_BASE) are kept.
 mkdir -p /etc/roam
 { grep -vE '^(ETH|APPS)=' /etc/roam/host.conf 2>/dev/null || true; echo "ETH=$ETH"; echo "APPS=$APPS"; } > /etc/roam/host.conf.new
@@ -149,9 +150,11 @@ TZ=$(cat /etc/timezone 2>/dev/null || echo UTC)
 DB_PASSWORD=$(openssl rand -hex 16)
 DB_ROOT_PASSWORD=$(openssl rand -hex 16)
 ROMM_SECRET=$(openssl rand -hex 32)
+PHOTOS_DB_PASSWORD=$(openssl rand -hex 24)
 PLEX_CLAIM=$PLEX_CLAIM
-# Plex starts only once linked to a Plex account, Jellyfin once turned on and set up
-# (usr/local/lib/roam/plex-gate, jellyfin-gate).
+# Plex starts only once linked to a Plex account, Jellyfin and Roam-Photos once turned on
+# and set up (usr/local/lib/roam/plex-gate, jellyfin-gate, photos-gate). Roam-Photos sets
+# PHOTOS (its folder on a USB drive) when it is first turned on.
 COMPOSE_PROFILES=
 EOT
 		chmod 600 $A/.env
@@ -169,7 +172,7 @@ EOT
 	fi
 	cat > /etc/systemd/system/roam-apps.service <<EOT
 [Unit]
-Description=Roam apps (RomM, Plex, Jellyfin)
+Description=Roam apps (RomM, Plex, Jellyfin, Roam-Photos)
 After=roam-router.service docker.service
 Requires=docker.service
 
@@ -209,7 +212,7 @@ init_romm_db() {
 
 systemctl daemon-reload
 systemctl enable roam-router.service roam-update.path >/dev/null
-(( APPS )) && systemctl enable docker.service roam-apps.service roam-plex.path roam-jellyfin.path roam-clock-jump.service roam-clock-jump.timer >/dev/null
+(( APPS )) && systemctl enable docker.service roam-apps.service roam-plex.path roam-jellyfin.path roam-photos.path roam-photos-status.timer roam-clock-jump.service roam-clock-jump.timer >/dev/null
 if (( APPS )); then
 	progress "setting up the game library database"
 	init_romm_db

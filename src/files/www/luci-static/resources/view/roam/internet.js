@@ -217,7 +217,8 @@ return view.extend({
 
 		const clones = hints.getMACHints().map((h) => ({ mac: h[0].toLowerCase(), label: h[1] || 'device' }));
 		const factory = (!s.macaddr && this.staMac) ? this.staMac : null;
-		const mac = rc.macEditor(s.macaddr || '', factory, clones);
+		const mac = rc.macEditor(s.macaddr || '', factory, clones,
+			'A random address, kept while the router stays on the same network and equipment (up to 3 days after the last connection), so a hotel\'s sign-in page recognises the router after a dropout, restart or reboot. Somewhere else, even on a network with the same name, a new one.');
 		this.wwanMac = { editor: mac, current: s.macaddr || '' };
 
 		const body = [];

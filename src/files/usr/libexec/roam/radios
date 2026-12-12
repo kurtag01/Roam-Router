@@ -311,7 +311,7 @@ roles() {
 }
 
 added() {
-	local phy=$1 ap new="" r
+	local phy=$1 ap new="" r before
 	sleep 2
 	# Radio list (/etc/board.json) and a wifi-device section for an adapter never seen before.
 	/sbin/wifi config
@@ -319,6 +319,9 @@ added() {
 	drop_placeholders
 	# First boot: the one-time setup (wifi-setup) assigns the radios.
 	[ "$(uci -q get roam.main.wifi_done)" = 1 ] || exit 0
+	# (to restart only the radios whose settings change below)
+	before=/var/run/roam-radios.before
+	uci -q show wireless > $before
 	countries
 
 	for r in $(radio_names); do
@@ -339,11 +342,69 @@ added() {
 	ap=$(uci -q get wireless.ap.device)
 	[ "$(phy_of "$ap")" = "$phy" ] && one_network "$phy"
 
-	# hostapd still holds the unplugged adapter's network (and retries it forever): restart
-	# the Wi-Fi daemons, then bring every radio up again.
-	/etc/init.d/wpad restart
-	sleep 2
-	/sbin/wifi
+	restart_changed "$new" $before
+}
+
+in_list() { local x=$1; shift; case " $* " in *" $x "*) return 0 ;; esac; return 1; }
+
+# ap_on <radio>: a broadcast network that is turned on uses this radio
+ap_on() {
+	local s
+	for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.device='$1'\$/\1/p"); do
+		[ "$(uci -q get wireless.$s.mode)" = ap ] && iface_on "$s" && return 0
+	done
+	return 1
+}
+
+# sig <file> <radio>: the radio's settings and those of the networks on it, from the
+# output of "uci show wireless" saved in <file>
+sig() {
+	awk -v r="$2" -v q="'" '
+		{ split($0, a, /[.=]/); s[NR] = a[2]; l[NR] = $0 }
+		$0 == "wireless." a[2] ".device=" q r q { on[a[2]] = 1 }
+		END { for (i = 1; i <= NR; i++) if (s[i] == r || on[s[i]]) print l[i] }' "$1"
+}
+
+# restart_changed <new radio> <file with "uci show wireless" from before>: start again the
+# new adapter's radio and the radios whose settings "added" changed, and no others.
+# Restarting all Wi-Fi with both daemons (up to 1.0.16) also cut the Internet connection on
+# the built-in Wi-Fi for ~35 s, often with the hotel's sign-in page again, every time a USB
+# adapter dropped off the bus and came back. Seen on a Pi 5 whose USB ports tripped their
+# current limit whenever a USB hard disk spun up: 4 times in 20 minutes.
+restart_changed() {
+	local new=$1 before=$2 now=/var/run/roam-radios.now sta up="" aps="" r
+	uci -q show wireless > $now
+	for r in $(radio_names); do
+		if [ "$r" = "$new" ] || [ "$(sig $before $r)" != "$(sig $now $r)" ]; then up="$up $r"; fi
+	done
+	rm -f $before $now
+	[ -n "$up" ] || return 0
+	# hostapd still holds the unplugged adapter's network (and retries it forever): a fresh
+	# hostapd. That takes down every access point, so their radios start again as well.
+	for r in $up; do ap_on "$r" && aps=1; done
+	if [ -n "$aps" ]; then
+		for r in $(radio_names); do
+			ap_on "$r" && phy_of "$r" >/dev/null && ! in_list "$r" $up && up="$up $r"
+		done
+	fi
+	sta=$(uci -q get wireless.wwan.device)
+	if [ -n "$sta" ] && in_list "$sta" $up; then
+		# The uplink's radio starts again anyway (it changed, or broadcasts too): restart
+		# both daemons and every radio, as before.
+		/etc/init.d/wpad restart
+		sleep 2
+		/sbin/wifi
+		return 0
+	fi
+	if [ -n "$aps" ]; then
+		# Only hostapd: wpa_supplicant, which holds the Internet connection, keeps running
+		# (procd leaves an unchanged instance alone when the service is started again).
+		/etc/init.d/wpad stop hostapd
+		/etc/init.d/wpad start
+		sleep 2
+	fi
+	for r in $up; do /sbin/wifi up "$r"; done
+	logger -t roam "Wi-Fi started again on$up; the Internet connection was left up"
 }
 
 boot() {

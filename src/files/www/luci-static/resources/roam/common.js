@@ -24,6 +24,7 @@ const ICONS = {
 	games: 'M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4 4 0 0 0-3.98 3.59L2 15a3 3 0 0 0 5.2 2.1L9 15h6l1.8 2.1A3 3 0 0 0 22 15l-.7-6.41A4 4 0 0 0 17.32 5z',
 	plex: 'M5 3l14 9-14 9V3z',
 	film: 'M3 4h18v16H3zM7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4',
+	image: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9h.01',
 	clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
 	bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
 	mail: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6',
@@ -105,8 +106,9 @@ return baseclass.extend({
 	},
 
 	/* MAC editor. value: '' = factory, 'random' = new random MAC each time it starts,
-	   otherwise a fixed MAC. clones: [{mac, label}] offered as "copy from device". */
-	macEditor(value, factoryMac, clones) {
+	   otherwise a fixed MAC. clones: [{mac, label}] offered as "copy from device".
+	   randomHint: the text shown for Random, if it differs from the default. */
+	macEditor(value, factoryMac, clones, randomHint) {
 		const self = this;
 		let mode = !value ? 'factory' : (value == 'random' ? 'random' : 'custom');
 		const input = E('input', { 'type': 'text', 'class': 'roam-mono', 'placeholder': 'aa:bb:cc:dd:ee:ff',
@@ -125,7 +127,7 @@ return baseclass.extend({
 			for (const k in btns) btns[k].classList.toggle('active', k == mode);
 			custom.style.display = (mode == 'custom') ? '' : 'none';
 			hint.textContent = (mode == 'factory') ? ('Uses the adapter\'s built-in address' + (factoryMac ? ' (' + factoryMac + ').' : '.'))
-				: (mode == 'random') ? 'A new random address is used every time Wi-Fi starts (privacy).'
+				: (mode == 'random') ? (randomHint || 'A new random address is used every time Wi-Fi starts (privacy).')
 				: 'Always uses the address entered here.';
 		}
 		modes.forEach((m) => {

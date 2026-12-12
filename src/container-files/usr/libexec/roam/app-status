@@ -6,6 +6,9 @@
 # plex_off: Plex is installed but stopped until it is linked (the host's plex-gate);
 # plex_link: progress of a link request (off|linking|linked|failed, plex_error).
 # jellyfin_state: off until turned on from the Apps page (off|starting|on|failed, jellyfin_error).
+# photos: Roam-Photos (Immich) answers; photos_status: the host's report (state off|starting|
+# on|missing|failed, error, step, setup, drive {mounted, size, free, fs, hdd, model},
+# power {max_current, overcurrent}), see /usr/libexec/roam/photos.
 # The host writes /etc/roam-host-setup (inside this container) while it is still
 # installing the apps after the first boot, and removes it when done.
 
@@ -17,13 +20,14 @@ up() { uclient-fetch -q -T 4 -O /dev/null "$2" >/dev/null 2>&1 && echo true > $T
 up games "http://$IP/" &
 ( uclient-fetch -q -T 4 -O $T/plexid "http://$IP:32400/identity" >/dev/null 2>&1 && echo true || echo false ) > $T/plex &
 up jellyfin "http://$IP:8096/System/Info/Public" &
+up photos "http://$IP:2283/api/server/ping" &
 ( ping -c 1 -W 2 "$IP" >/dev/null 2>&1 && echo true || echo false ) > $T/host &
 wait
 
-host=$(cat $T/host); games=$(cat $T/games); plex=$(cat $T/plex); jf=$(cat $T/jellyfin)
+host=$(cat $T/host); games=$(cat $T/games); plex=$(cat $T/plex); jf=$(cat $T/jellyfin); ph=$(cat $T/photos)
 claimed=false; grep -q 'claimed="1"' $T/plexid 2>/dev/null && claimed=true
 # Answering apps prove the host is up even if ping is filtered.
-[ "$games" = true ] || [ "$plex" = true ] || [ "$jf" = true ] && host=true
+[ "$games" = true ] || [ "$plex" = true ] || [ "$jf" = true ] || [ "$ph" = true ] && host=true
 rm -rf $T
 
 link=$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' /etc/roam-plex-status 2>/dev/null | head -n 1)
@@ -32,7 +36,10 @@ off=false; [ "$plex" = false ] && case "$link" in off|failed) off=true ;; esac
 jst=$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' /etc/roam-jellyfin-status 2>/dev/null | head -n 1)
 jset=false; grep -q '"setup":true' /etc/roam-jellyfin-status 2>/dev/null && jset=true
 jerr=$(sed -n 's/.*"error":"\([^"\\]*\)".*/\1/p' /etc/roam-jellyfin-status 2>/dev/null | head -n 1)
+# (passed on only if it is valid JSON)
+pst='{"state":"off","setup":false}'
+jsonfilter -i /etc/roam-photos-status -e '@.state' >/dev/null 2>&1 && pst=$(head -n 1 /etc/roam-photos-status)
 setup=""
 [ -s /etc/roam-host-setup ] && setup=$(head -n 1 /etc/roam-host-setup | tr -d '"\\\r')
-printf '{"host":%s,"games":%s,"plex":%s,"plex_claimed":%s,"plex_off":%s,"plex_link":"%s","plex_error":"%s","jellyfin":%s,"jellyfin_state":"%s","jellyfin_error":"%s","jellyfin_setup":%s,"setup":"%s"}\n' \
-	"$host" "$games" "$plex" "$claimed" "$off" "${link:-unknown}" "$perr" "$jf" "${jst:-off}" "$jerr" "$jset" "$setup"
+printf '{"host":%s,"games":%s,"plex":%s,"plex_claimed":%s,"plex_off":%s,"plex_link":"%s","plex_error":"%s","jellyfin":%s,"jellyfin_state":"%s","jellyfin_error":"%s","jellyfin_setup":%s,"photos":%s,"photos_status":%s,"setup":"%s"}\n' \
+	"$host" "$games" "$plex" "$claimed" "$off" "${link:-unknown}" "$perr" "$jf" "${jst:-off}" "$jerr" "$jset" "$ph" "$pst" "$setup"

@@ -165,16 +165,29 @@ DONE=1
 
 # ---- 4. Apps, version record ----
 cp /opt/roam-setup/release "$REL"; [[ -f /opt/roam-setup/release.pub ]] && cp /opt/roam-setup/release.pub "$PUB"
-# Plex runs only once linked to a Plex account (plex-gate), Jellyfin once turned on and set
-# up (jellyfin-gate); the Apps page asks for both (roam-plex.path, roam-jellyfin.path).
+# Plex runs only once linked to a Plex account (plex-gate), Jellyfin and Roam-Photos once
+# turned on and set up (jellyfin-gate, photos-gate); the Apps page asks for them
+# (roam-plex.path, roam-jellyfin.path, roam-photos.path).
 if [[ -f /opt/roam-apps/compose.yml ]]; then
 	systemctl daemon-reload
-	systemctl enable --now roam-plex.path roam-jellyfin.path >/dev/null 2>&1
+	systemctl enable --now roam-plex.path roam-jellyfin.path roam-photos.path roam-photos-status.timer >/dev/null 2>&1
 	/usr/local/lib/roam/plex-gate >>"$LOG" 2>&1
 	/usr/local/lib/roam/jellyfin-gate >>"$LOG" 2>&1
+	/usr/local/lib/roam/photos-gate >>"$LOG" 2>&1
 fi
 if (( APPS_CHANGED )); then
 	status restarting "Router updated; restarting the apps with their new versions" "$LATEST"
+	# Roam-Photos: a copy of its database next to the photos first (a new Immich version
+	# may change the database when it starts). Immich's own nightly backup is there too.
+	if /usr/local/lib/roam/apps-profile has photos && docker inspect -f '{{.State.Running}}' roam-apps-photos-db-1 2>/dev/null | grep -q true; then
+		P=$(sed -n 's/^PHOTOS=//p' /opt/roam-apps/.env | tail -n 1)
+		if [[ -n $P ]] && mkdir -p "$P/backups" &&
+			docker exec roam-apps-photos-db-1 pg_dumpall --clean --if-exists -U immich 2>>"$LOG" | gzip > "$P/backups/roam-before-$LATEST.sql.gz.tmp"; then
+			mv "$P/backups/roam-before-$LATEST.sql.gz.tmp" "$P/backups/roam-before-$LATEST.sql.gz"
+		else
+			rm -f "$P/backups/roam-before-$LATEST.sql.gz.tmp"; log "WARNING: Roam-Photos database backup before the update failed"
+		fi
+	fi
 	if /usr/local/lib/roam/apps-images tag "$LOCK" >>"$LOG" 2>&1; then
 		cp /opt/roam-setup/apps/compose.yml /opt/roam-apps/compose.yml
 	else

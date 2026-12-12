@@ -18,8 +18,26 @@ const MORE = {
 	        'Plex stays off until you link it to your Plex account (button below): an unlinked Plex server could be taken over by anyone who reaches it. Then add the libraries in Plex: Settings \u203a Libraries.' ],
 	jellyfin: [ 'Uses the same media folders as Plex (Movies, TV Shows, Music); Jellyfin only reads them.',
 	            'Off until you turn it on: you choose its admin account then, so nobody else can claim it. It runs without any online account.',
-	            'The Pi has no video encoder: files your device can play directly work best (for example H.264 or HEVC in MP4/MKV). Converting other files on the fly is slow.' ]
+	            'The Pi has no video encoder: files your device can play directly work best (for example H.264 or HEVC in MP4/MKV). Converting other files on the fly is slow.' ],
+	photos: [ 'On your phone: install the Immich app, enter the address above as the server, sign in, and turn on Backup. It backs up whenever the phone is on this router\'s Wi-Fi.',
+	          'Photos are kept on a USB drive plugged into the Pi, never on the SD card. This is the only copy unless you keep another: copy the drive now and then.',
+	          'Off until you turn it on: it is downloaded then (about 1 GB) and you choose its admin account, so nobody else can claim it. Face and object recognition are not included (too heavy for the Pi).' ]
 };
+
+function gb(n) { return n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : Math.round(n / 1e9) + ' GB'; }
+
+/* Roam-Photos: the drive, and warnings about it and the power supply. */
+function photosInfo(s) {
+	const d = s.drive || {}, pw = s.power || {}, rows = [], warn = [];
+	if (d.mounted && d.size)
+		rows.push([ 'Storage', (d.model ? d.model + ' \u00b7 ' : '') + gb(d.free) + ' free of ' + gb(d.size) + (d.fs ? ' (' + d.fs + ')' : '') ]);
+	if (d.mounted && d.size && d.free / d.size < 0.1) warn.push('The drive is almost full: new photos cannot be backed up once it is.');
+	if (d.fs == 'vfat') warn.push('The drive is formatted as FAT32: videos larger than 4 GB cannot be saved. exFAT has no such limit.');
+	if (d.hdd && pw.max_current != null && pw.max_current < 5000)
+		warn.push('This is a hard disk on a power supply under 5 A: the Pi limits its USB ports, and a hard disk can drop off while it spins up. Use a powered USB hub, the official 27 W supply, or an SSD.');
+	if (pw.overcurrent > 0) warn.push('The Pi\'s USB ports hit their power limit ' + pw.overcurrent + ' time(s) since it started: a drive or adapter needs more power than they give.');
+	return { rows: rows, warn: warn };
+}
 
 return view.extend({
 	load() {
@@ -125,6 +143,72 @@ return view.extend({
 		user.focus();
 	},
 
+	/* Turn Roam-Photos on (the first time: download it and create the admin account) or off. */
+	photos(on, firstTime, st) {
+		const PH = '/usr/libexec/roam/photos';
+		const run = (args, btn, err, label, stepEl) => {
+			btn.disabled = true; btn.textContent = on ? 'Starting…' : 'Turning off…'; if (err) err.style.display = 'none';
+			const failed = (msg) => {
+				btn.disabled = false; btn.textContent = label;
+				if (stepEl) stepEl.textContent = '';
+				if (err) { err.textContent = msg || 'That did not work.'; err.style.display = ''; } else rc.note(msg || 'That did not work.', 'warning');
+			};
+			/* The Pi reports its steps: finding the drive, downloading (first time), starting. */
+			const wait = (n) => L.resolveDefault(fs.exec_direct(PH, [ 'status' ], 'json'), {}).then((s) => {
+				if (s && s.state == (on ? 'on' : 'off')) {
+					ui.hideModal();
+					ui.addNotification(null, E('p', {}, [ on ? 'Roam-Photos is running. Install the Immich app on your phone, enter ' + apps.APPS.filter((a) => a.id == 'photos')[0].alt(apps.hostIP()) + ' as the server and sign in with the account you chose.' : 'Roam-Photos is off.' ]), 'info');
+					return this.refresh && this.refresh();
+				}
+				if (s && (s.state == 'failed' || s.state == 'missing')) return failed(s.error);
+				if (stepEl && s && s.step) stepEl.textContent = s.step + '…';
+				if (n > 900) return failed('The Pi did not finish. Check that it is on, then try again.');
+				window.setTimeout(() => wait(n + 1), 3000);
+			});
+			L.resolveDefault(fs.exec_direct(PH, args, 'json'), { ok: false, error: 'The router could not pass the request on.' }).then((r) => {
+				if (r && r.ok) return wait(0);
+				failed(r && r.error);
+			});
+		};
+		const step = E('p', { 'class': 'roam-muted roam-small', 'role': 'status' });
+		if (!on) {
+			const btn = E('button', { 'class': 'btn cbi-button-negative' }, [ 'Turn off' ]);
+			btn.addEventListener('click', () => run([ 'off' ], btn, null, 'Turn off'));
+			return ui.showModal('Turn off Roam-Photos?', [
+				E('p', {}, [ 'Roam-Photos stops and frees its memory. Your photos, albums and account stay; turn it on again any time. Phones stop backing up until then.' ]),
+				E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ', btn ])
+			]);
+		}
+		const err = E('div', { 'class': 'roam-drop-err', 'role': 'alert', 'style': 'display:none' });
+		const btn = E('button', { 'class': 'btn cbi-button-action' }, [ 'Turn on' ]);
+		const warn = photosInfo(apps.ph(st)).warn.map((t) => E('p', { 'class': 'roam-small roam-drop-err' }, [ t ]));
+		if (!firstTime) {
+			btn.addEventListener('click', () => run([ 'on' ], btn, err, 'Turn on', step));
+			return ui.showModal('Turn on Roam-Photos', [ E('p', {}, [ 'Roam-Photos starts with your photos and account as you left them. Its USB drive must be plugged in.' ]),
+				...warn, step, err,
+				E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ', btn ]) ]);
+		}
+		const input = (type, ph, ac) => E('input', { 'type': type, 'class': 'cbi-input-text', 'placeholder': ph, 'autocomplete': ac,
+			'spellcheck': 'false', 'style': 'width:100%;box-sizing:border-box;margin-bottom:8px' });
+		const email = input('email', 'Email (only used to sign in)', 'off'), name = input('text', 'Your name', 'off'),
+			pass = input('password', 'Password (8 or more characters)', 'new-password'), pass2 = input('password', 'Password again', 'new-password');
+		btn.addEventListener('click', () => {
+			const bad = (m) => { err.textContent = m; err.style.display = ''; };
+			if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/.test(email.value) || email.value.length > 100) return bad('Enter a valid email address. It is only used to sign in; nothing is sent to it.');
+			if (!name.value.trim() || name.value.length > 64) return bad('Enter your name (up to 64 characters).');
+			if (pass.value.length < 8 || pass.value.length > 128) return bad('Password: 8 to 128 characters.');
+			if (pass.value != pass2.value) return bad('The two passwords are not the same.');
+			run([ 'on', email.value, name.value.trim(), pass.value ], btn, err, 'Turn on', step);
+		});
+		ui.showModal('Turn on Roam-Photos', [
+			E('p', { 'class': 'roam-muted' }, [ 'Plug a USB drive into the Pi first (exFAT, NTFS or ext4; nothing on it is erased). Roam-Photos is then downloaded (about 1 GB, so the router needs Internet) and set up with the account below before anyone else can reach it. This takes a few minutes.' ]),
+			...warn,
+			email, name, pass, pass2, step, err,
+			E('div', { 'class': 'right', 'style': 'margin-top:6px' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ 'Cancel' ]), ' ', btn ])
+		]);
+		email.focus();
+	},
+
 	cards(st) {
 		const ip = apps.hostIP();
 		return E('div', { 'class': 'roam-grid' }, apps.APPS.map((a) => {
@@ -133,7 +217,10 @@ return view.extend({
 				body: [
 					E('p', { 'class': 'roam-muted' }, [ a.text ]),
 					rc.kv([ [ 'Address', apps.addr(st, a, a.alt(ip), a.alt(ip), 'roam-mono') ],
-						[ 'or', apps.addr(st, a, a.url(), a.url()) ] ]),
+						[ 'or', apps.addr(st, a, a.url(), a.url()) ] ].concat(a.id == 'photos' ? photosInfo(apps.ph(st)).rows : [])),
+					a.id == 'photos' ? E('div', {}, photosInfo(apps.ph(st)).warn.map((t) => E('p', { 'class': 'roam-small roam-drop-err', 'style': 'margin:8px 0 0' }, [ t ]))) : '',
+					a.id == 'photos' && apps.ph(st).state == 'starting' && apps.ph(st).step
+						? E('p', { 'class': 'roam-small roam-muted', 'style': 'margin:8px 0 0' }, [ apps.ph(st).step + '…' ]) : '',
 					E('ul', { 'class': 'roam-muted roam-small', 'style': 'margin:12px 0 0 18px;padding:0;list-style:disc' }, (MORE[a.id] || []).map((t) => E('li', {}, [ t ])))
 				],
 				actions: [
@@ -145,6 +232,12 @@ return view.extend({
 						? E('button', { 'class': 'btn cbi-button', 'click': () => this.jellyfin(false) }, [ 'Turn off' ]) : '',
 					st && st.jellyfin_state == 'failed' && a.id == 'jellyfin' && st.jellyfin_error
 						? E('p', { 'class': 'roam-small roam-drop-err', 'style': 'width:100%' }, [ 'Last attempt: ' + st.jellyfin_error ]) : '',
+					(a.id == 'photos' && st && apps.ph(st).state != 'starting' && (apps.isOff(st, 'photos') || apps.ph(st).state == 'missing'))
+						? E('button', { 'class': 'btn cbi-button-action', 'click': () => this.photos(true, !apps.ph(st).setup, st) }, [ 'Turn on Roam-Photos' ]) : '',
+					(a.id == 'photos' && st && (st.photos || apps.ph(st).state == 'missing'))
+						? E('button', { 'class': 'btn cbi-button', 'click': () => this.photos(false) }, [ 'Turn off' ]) : '',
+					a.id == 'photos' && st && apps.ph(st).state == 'failed' && apps.ph(st).error
+						? E('p', { 'class': 'roam-small roam-drop-err', 'style': 'width:100%' }, [ 'Last attempt: ' + apps.ph(st).error ]) : '',
 					!(st && st[a.id]) ? ''
 						: E('a', { 'class': 'btn ' + ((a.id == 'plex' && st && st.plex_claimed === false) ? 'cbi-button' : 'cbi-button-action'), 'href': apps.open(a), 'target': '_blank' }, [ 'Open ' + a.title ])
 				] });

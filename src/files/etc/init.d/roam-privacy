@@ -3,6 +3,7 @@
 # re-applied automatically if a package update replaces the patched file:
 #  - Wi-Fi: Random/Custom MAC addresses on full-MAC radios (the Pi's built-in Wi-Fi)
 #  - DHCP: a "novendorid" option so option 60 ("udhcp <version>") can be left out
+#  - Wi-Fi: the Repeater keeps its Random MAC address on the same network (wwan-mac)
 
 START=15
 
@@ -10,6 +11,7 @@ start() {
 	/usr/libexec/roam/identity boot   # a new Wi-Fi identity waiting for this start
 	fix_fullmac_mac
 	fix_dhcp_vendorid
+	fix_wwan_mac
 }
 
 # Full-MAC Wi-Fi chips (e.g. the Pi's built-in Broadcom/brcmfmac) reuse their existing
@@ -42,5 +44,32 @@ fix_dhcp_vendorid() {
 		logger -t roam "DHCP client: added novendorid option"
 	else
 		logger -t roam "DHCP client: could not add novendorid option (script layout changed)"
+	fi
+}
+
+# Random MAC on the Repeater: OpenWrt picks a new address every time the radio starts, so
+# after each Wi-Fi restart, adapter hiccup or reboot a hotel's sign-in page saw a new device
+# and asked to sign in again. Use the address /usr/libexec/roam/wwan-mac kept for this
+# network instead (it decides when the router is still at the same place).
+fix_wwan_mac() {
+	local f=/usr/share/ucode/wifi/iface.uc p=/var/run/roam-iface-patch
+	[ -f "$f" ] || return 0
+	grep -q 'roam: the Repeater keeps' "$f" && return 0
+	cat > $p <<'EOF'
+		// roam: the Repeater keeps its random MAC on the same network (/usr/libexec/roam/wwan-mac)
+		if (data.mode == 'sta' && data.ssid) {
+			try {
+				let k = json(fs.readfile('/etc/roam/wwan-mac/' + hexenc(data.ssid)) ?? 'null');
+				if (k && k.ssid == data.ssid && k.until > time() && match(k.mac, /^[0-9a-f][26ae](:[0-9a-f][0-9a-f]){5}$/))
+					data.macaddr = k.mac;
+			} catch (e) {}
+		}
+EOF
+	sed -i "/^\t\tdata\.random_macaddr = true;\$/r $p" "$f"
+	rm -f $p
+	if grep -q 'roam: the Repeater keeps' "$f"; then
+		logger -t roam "Wi-Fi: Repeater keeps its random MAC on the same network (patch applied)"
+	else
+		logger -t roam "Wi-Fi: could not apply the Repeater MAC patch (script layout changed)"
 	fi
 }

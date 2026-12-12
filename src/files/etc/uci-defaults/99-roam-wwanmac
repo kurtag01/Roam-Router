@@ -1,0 +1,5 @@
+#!/bin/sh
+# Repeater Random MAC kept on the same network: /usr/libexec/roam/wwan-mac
+touch /etc/crontabs/root
+grep -q 'roam/wwan-mac check' /etc/crontabs/root || echo '* * * * * /usr/libexec/roam/wwan-mac check' >> /etc/crontabs/root
+exit 0

@@ -1,4 +1,4 @@
-# Proposes updates for the pinned app images (RomM, MariaDB, Plex, Jellyfin) and for the actions.
+# Proposes updates for the pinned app images (RomM, MariaDB, Plex, Jellyfin, Roam-Photos) and for the actions.
 # Each update arrives as a pull request; the Build workflow builds it, you test, then merge.
 version: 2
 updates:
@@ -11,6 +11,11 @@ updates:
       # upgrade step that RomM's setup does not run. Bug-fix releases (11.8.x) still come.
       - dependency-name: mariadb
         update-types: [ "version-update:semver-major", "version-update:semver-minor" ]
+      # Roam-Photos (Immich): its database and Redis images change only with an Immich
+      # release, to the versions in that release's own docker-compose.yml (update them by
+      # hand, together with immich-server). Their tags are not plain version numbers.
+      - dependency-name: ghcr.io/immich-app/postgres
+      - dependency-name: valkey/valkey
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -1,20 +1,35 @@
 #!/bin/bash
 # Downloads the app images by digest, so they are exactly the ones the release was built
 # and tested with, even if a publisher moves a version tag.
-#   apps-images pull <images.lock>   download (nothing in use changes)
-#   apps-images tag <images.lock>    give the downloaded images the names compose.yml uses
-# images.lock lines: <name:tag> <sha256:digest>
+#   apps-images pull <images.lock> [<profile>]   download (nothing in use changes)
+#   apps-images tag <images.lock> [<profile>]    give the downloaded images the names compose.yml uses
+# images.lock lines: <name:tag> <sha256:digest> [<profile>]
 # (compose.yml itself has no digests: "docker load" at the offline first start drops them,
 # and Docker would then try to download the images again.)
+# An image with a profile (an "on-demand" app such as photos) is not in the ready-to-flash
+# image: "pull" downloads it only while that app is turned on (apps-profile), or when the
+# profile is named, as the app's setup does when it is first turned on. "tag" skips one
+# that was never downloaded; with a profile named, it tags only that app's images.
 set -euo pipefail
-cmd=${1:-} lock=${2:-}
-[[ $cmd == pull || $cmd == tag ]] && [[ -s $lock ]] || { echo "usage: apps-images pull|tag <images.lock>" >&2; exit 1; }
-while read -r name digest; do
+cmd=${1:-} lock=${2:-} only=${3:-}
+[[ $cmd == pull || $cmd == tag ]] && [[ -s $lock ]] || { echo "usage: apps-images pull|tag <images.lock> [<profile>]" >&2; exit 1; }
+[[ -z $only || $only =~ ^[a-z]+$ ]] || { echo "bad profile: $only" >&2; exit 1; }
+while read -r name digest profile; do
 	[[ -n $name ]] || continue
-	[[ $name =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad line in $lock: $name $digest" >&2; exit 1; }
+	[[ $name =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ && ${profile:-x} =~ ^[a-z]+$ ]] ||
+		{ echo "bad line in $lock: $name $digest ${profile:-}" >&2; exit 1; }
 	ref="${name%:*}@$digest"
 	case "$cmd" in
-		pull) docker pull -q "$ref" </dev/null ;;
-		tag) docker tag "$ref" "$name" ;;
+		pull)
+			if [[ -n $only ]]; then
+				[[ ${profile:-} == "$only" ]] || continue
+			elif [[ -n ${profile:-} ]]; then
+				/usr/local/lib/roam/apps-profile has "$profile" || continue
+			fi
+			docker pull -q "$ref" </dev/null ;;
+		tag)
+			[[ -z $only || ${profile:-} == "$only" ]] || continue
+			if [[ -n ${profile:-} ]] && ! docker image inspect "$ref" >/dev/null 2>&1; then continue; fi
+			docker tag "$ref" "$name" ;;
 	esac
 done < "$lock"

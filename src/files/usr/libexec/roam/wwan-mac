@@ -1,0 +1,124 @@
+#!/bin/sh
+# Repeater (wwan) with a Random MAC address: keep the address while the router stays on the
+# same network and equipment, so a hotel's sign-in page (which remembers devices by their
+# address) lets it back in after the Wi-Fi drops, the radio restarts or the router reboots.
+# Somewhere else, even on a network with the same name (hotel chains), a new address.
+#
+#   wwan-mac check    remember the address in use, or choose a new one when the network
+#                     turns out to be other equipment (hotplug ifup wwan, cron every minute)
+#   wwan-mac forget   forget every kept address (the next start of the radio picks a new one)
+#
+# One file per network name in $DIR (name: the SSID in hex), JSON:
+#   {"ssid", "mac", "gw": gateway MAC, "bssids": [access points joined], "until", "saved"}
+# OpenWrt's interface setup (/usr/share/ucode/wifi/iface.uc, patched by roam-privacy) uses
+# "mac" instead of a new random address when "ssid" matches and "until" has not passed.
+#
+# "Same equipment": an access point (BSSID) joined before with this address, or the same
+# gateway router (its MAC address; not a shared virtual one such as VRRP/HSRP, which other
+# sites can have too). The check runs once connected, so a different site with the same
+# network name sees the old address once before the radio starts again with a new one.
+
+. /usr/share/libubox/jshn.sh
+
+DIR=/etc/roam/wwan-mac
+KEEP=$((3 * 24 * 3600))   # kept for 3 days after the last connection
+ROLLED=/var/run/roam-wwan-mac.rolled
+
+hexname() { printf '%s' "$1" | hexdump -v -e '/1 "%02x"'; }
+
+# virtual <mac>: shared by routers on many networks (VRRP, HSRP) or locally administered
+virtual() {
+	case "$1" in 00:00:5e:00:01:*|00:00:5e:00:02:*|00:00:0c:07:ac:*|00:00:0c:9f:f*|00:05:73:a0:0*) return 0 ;; esac
+	[ $((0x$(echo "$1" | cut -c2) & 2)) != 0 ]
+}
+
+save() {   # save <file> <ssid> <mac> <gw> <until> <bssid>...
+	local f=$1 ssid=$2 mac=$3 gw=$4 until=$5 b
+	shift 5
+	json_init
+	json_add_string ssid "$ssid"
+	json_add_string mac "$mac"
+	json_add_string gw "$gw"
+	json_add_array bssids
+	for b in "$@"; do json_add_string "" "$b"; done
+	json_close_array
+	json_add_int until "$until"
+	json_add_int saved "$(date +%s)"
+	mkdir -p $DIR
+	json_dump > "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+check() {
+	local st dev ssid mac bssid gw gwip f now s_mac s_gw s_bssids s_until s_saved same b list n
+	now=$(date +%s)
+	for f in $DIR/*; do   # (expired ones)
+		[ -f "$f" ] || continue
+		[ "$(jsonfilter -i "$f" -e '@.until' 2>/dev/null || echo 0)" -gt "$now" ] 2>/dev/null || rm -f "$f"
+	done
+	[ "$(uci -q get wireless.wwan.macaddr)" = random ] || return 0   # (Factory or Custom)
+	st=$(ifstatus wwan 2>/dev/null) || return 0
+	[ "$(jsonfilter -s "$st" -e '@.up')" = true ] || return 0
+	dev=$(jsonfilter -s "$st" -e '@.l3_device')
+	ssid=$(uci -q get wireless.wwan.ssid)
+	[ -n "$dev" ] && [ -n "$ssid" ] && [ -e "/sys/class/net/$dev/address" ] || return 0
+	mac=$(cat "/sys/class/net/$dev/address")
+	bssid=$(iw dev "$dev" link 2>/dev/null | awk '/^Connected to/ { print tolower($3); exit }')
+	gwip=$(jsonfilter -s "$st" -e '@.route[@.target="0.0.0.0"].nexthop' | head -1)
+	gw=""
+	if [ -n "$gwip" ]; then
+		gw=$(ip neigh show "$gwip" dev "$dev" | awk '/lladdr/ { print tolower($3); exit }')
+		[ -n "$gw" ] || { ping -c 1 -W 1 -I "$dev" "$gwip" >/dev/null 2>&1
+			gw=$(ip neigh show "$gwip" dev "$dev" | awk '/lladdr/ { print tolower($3); exit }'); }
+	fi
+	f=$DIR/$(hexname "$ssid")
+
+	if [ -f "$f" ] && [ "$(jsonfilter -i "$f" -e '@.mac')" = "$mac" ]; then
+		# The kept address is in use: still the same equipment?
+		s_gw=$(jsonfilter -i "$f" -e '@.gw')
+		s_bssids=$(jsonfilter -i "$f" -e '@.bssids[*]')
+		s_saved=$(jsonfilter -i "$f" -e '@.saved')
+		same=""
+		[ -n "$bssid" ] && echo "$s_bssids" | grep -qx "$bssid" && same=1
+		[ -n "$gw" ] && [ "$gw" = "$s_gw" ] && ! virtual "$gw" && same=1
+		if [ -z "$same" ]; then
+			# Not known yet (no BSSID, gateway not answering): look again in a minute.
+			[ -n "$bssid" ] && [ -n "$gw" ] || return 0
+			roll "$f" "$ssid"
+			return 0
+		fi
+		# Same place: remember this access point and gateway too, and keep the address
+		# for longer (written at most once an hour, unless something new was seen).
+		list=$s_bssids
+		[ -n "$bssid" ] && ! echo "$list" | grep -qx "$bssid" && list=$(printf '%s\n%s' "$bssid" "$list")
+		list=$(echo "$list" | grep . | head -32)
+		[ -n "$gw" ] && ! virtual "$gw" || gw=$s_gw
+		[ "$list" = "$s_bssids" ] && [ "$gw" = "$s_gw" ] && [ $((now - s_saved)) -lt 3600 ] 2>/dev/null && return 0
+		# shellcheck disable=SC2086
+		save "$f" "$ssid" "$mac" "$gw" $((now + KEEP)) $list
+		return 0
+	fi
+
+	# A new address (first time on this network, or the kept one expired or was replaced):
+	# keep this one.
+	[ -n "$gw" ] && virtual "$gw" && gw=""
+	save "$f" "$ssid" "$mac" "$gw" $((now + KEEP)) $bssid
+	logger -t roam "Repeater: keeping the random MAC address $mac for \"$ssid\" while on this network"
+}
+
+roll() {   # roll <file> <ssid>: other equipment with the same network name: a new address
+	local radio last
+	last=$(cat $ROLLED 2>/dev/null || echo 0)
+	[ $(($(date +%s) - last)) -ge 600 ] 2>/dev/null || return 0   # (at most every 10 minutes)
+	rm -f "$1"
+	date +%s > $ROLLED
+	radio=$(uci -q get wireless.wwan.device)
+	[ -n "$radio" ] || return 0
+	logger -t roam "Repeater: \"$2\" here is other equipment than where its address was kept: new random MAC address"
+	/sbin/wifi up "$radio"
+}
+
+case "$1" in
+	check) exec 9>/var/lock/roam-wwan-mac; flock -n 9 || exit 0; check ;;
+	forget) rm -rf $DIR ;;
+	*) sed -n '6,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

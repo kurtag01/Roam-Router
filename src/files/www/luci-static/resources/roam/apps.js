@@ -18,8 +18,14 @@ const APPS = [
 	  text: 'Movies, TV and music from the "media" folder. Use the Plex app or a browser on any device connected to this router.' },
 	{ id: 'jellyfin', icon: 'film', title: 'Jellyfin', name: 'Jellyfin media server',
 	  url: () => 'http://jellyfin.lan:8096/', alt: (ip) => 'http://' + ip + ':8096/',
-	  text: 'The same "media" folder, without an online account: works with no Internet at all. Use the Jellyfin app or a browser on any device connected to this router.' }
+	  text: 'The same "media" folder, without an online account: works with no Internet at all. Use the Jellyfin app or a browser on any device connected to this router.' },
+	{ id: 'photos', icon: 'image', title: 'Roam-Photos', name: 'Roam-Photos (Immich)',
+	  url: () => 'http://photos.lan:2283/', alt: (ip) => 'http://' + ip + ':2283/',
+	  text: 'Your own photo cloud: the Immich app on your phone backs up photos and videos to a USB drive on this router, instead of iCloud or Google Photos.' }
 ];
+
+/* Roam-Photos' report from the Pi: { state, error, step, setup, drive: {...}, power: {...} } */
+function ph(st) { return (st && st.photos_status) || {}; }
 
 return baseclass.extend({
 	APPS: APPS,
@@ -52,6 +58,9 @@ return baseclass.extend({
 		if (id == 'plex' && st.plex && st.plex_claimed === false) return [ 'Not linked', 'warn' ];
 		if (id == 'jellyfin' && st.jellyfin_state == 'starting') return [ 'Starting…', 'warn' ];
 		if (id == 'jellyfin' && !st.jellyfin && (st.jellyfin_state == 'off' || st.jellyfin_state == 'failed' || st.jellyfin_state == 'unknown')) return [ 'Off', '' ];
+		if (id == 'photos' && ph(st).state == 'starting') return [ 'Starting…', 'warn' ];
+		if (id == 'photos' && !st.photos && ph(st).state == 'missing') return [ 'USB drive missing', 'bad' ];
+		if (id == 'photos' && !st.photos && [ 'on', 'starting', 'missing' ].indexOf(ph(st).state || 'off') < 0) return [ 'Off', '' ];
 		if (st[id]) return [ 'Running', 'ok' ];
 		if (st.setup) return [ 'Setting up', 'warn' ];
 		if (st.error || !st.host) return [ 'Host offline', 'bad' ];
@@ -82,9 +91,11 @@ return baseclass.extend({
 		}));
 	},
 
-	/* Apps the owner left off (Plex not linked, Jellyfin not turned on) are not "missing". */
+	ph: ph,
+
+	/* Apps the owner left off (Plex not linked, Jellyfin or Roam-Photos not turned on) are not "missing". */
 	isOff(st, id) {
-		return !!st && ((id == 'plex' && st.plex_off) || (id == 'jellyfin' && this.pill(st, id)[0] == 'Off'));
+		return !!st && ((id == 'plex' && st.plex_off) || ((id == 'jellyfin' || id == 'photos') && this.pill(st, id)[0] == 'Off'));
 	},
 
 	/* Dashboard card. */
@@ -101,6 +112,10 @@ return baseclass.extend({
 					'Plex is off until you link it to your Plex account. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Link it on the Apps page' ]), '.' ]) : '',
 				st && this.isOff(st, 'jellyfin') ? E('p', { 'class': 'roam-small', 'style': 'margin:10px 0 0' }, [
 					'Jellyfin is off. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Turn it on on the Apps page' ]), ' if you want it.' ]) : '',
+				st && this.isOff(st, 'photos') ? E('p', { 'class': 'roam-small', 'style': 'margin:10px 0 0' }, [
+					'Roam-Photos (your own photo backup) is off. ', E('a', { 'href': L.url('admin/roam/apps') }, [ 'Turn it on on the Apps page' ]), ' if you want it.' ]) : '',
+				st && ph(st).state == 'missing' ? E('p', { 'class': 'roam-small roam-drop-err', 'style': 'margin:10px 0 0' }, [
+					'Roam-Photos is waiting for its USB drive. Plug it in, then restart the Pi or turn Roam-Photos off and on.' ]) : '',
 				E('p', { 'class': 'roam-muted roam-small', 'style': 'margin:10px 0 0' }, [ 'Open these from any device on this router\'s Wi-Fi or Ethernet.' ])
 			],
 			/* Open buttons only for apps that are running. */

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Roam-Photos (Immich) runs only once the owner turned it on from the router's Apps page,
+# which also creates its admin account (photos-setup), and only while its USB drive is
+# there: with the drive missing, its folder would be an empty one on the SD card.
+#   photos-gate          before the apps start (roam-apps.service): choose whether it runs
+#   photos-gate state    print on | off
+#   photos-gate status   refresh the Apps page's status (drive, free room, power; timer)
+# The router's Apps page shows the result (/etc/roam-photos-status inside the router).
+. /usr/local/lib/roam/photos-lib
+
+wanted() { set_up && [[ ! -e $D/off ]]; }
+current() {   # the state to report when nothing is changing
+	if ! wanted; then echo off
+	elif drive_mounted; then echo on
+	else echo missing; fi
+}
+
+case "${1:-}" in
+state) wanted && echo on || echo off ;;
+status)
+	# (not while a request is being carried out: photos-setup reports its own progress)
+	grep -qs '"state":"starting"' "$STATUS" && exit 0
+	s=$(current)
+	if [[ $s == off ]] && grep -qs '"state":"failed"' "$STATUS"; then exit 0; fi   # keep the message
+	status "$s" "$([[ $s == missing ]] && echo 'The USB drive with your photos is not plugged in. Plug it in and restart the Pi (or turn Roam-Photos off and on).')" ;;
+'')
+	if wanted && drive_mounted; then
+		/usr/local/lib/roam/apps-profile on photos; status on
+	else
+		/usr/local/lib/roam/apps-profile off photos
+		(cd $A && docker compose rm -sf photos photos-db photos-redis) >/dev/null 2>&1
+		if wanted; then
+			logger -t roam "Roam-Photos not started: its USB drive is missing"
+			status missing 'The USB drive with your photos is not plugged in. Plug it in and restart the Pi (or turn Roam-Photos off and on).'
+		elif ! grep -qs '"state":"failed"' "$STATUS"; then
+			status off
+		fi
+	fi ;;
+*) echo "usage: $0 [state|status]" >&2; exit 1 ;;
+esac
+exit 0

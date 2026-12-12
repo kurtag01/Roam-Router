@@ -96,7 +96,7 @@ jobs:
             echo
             echo "| Download | For |"
             echo "|---|---|"
-            echo "| \`roam-host-pi4-${ROAM_VERSION}.img.xz\` | Pi 4 or Pi 5 with router + Games + Plex + Jellyfin: flash to an SD card |"
+            echo "| \`roam-host-${ROAM_VERSION}.img.xz\` | Pi 4 or Pi 5 with router + Games + Plex + Jellyfin: flash to an SD card |"
             echo "| \`roam-${ROAM_VERSION}-rpi4-factory.img.gz\` | Pi 4 as a router only: flash to an SD card |"
             echo "| \`roam-${ROAM_VERSION}-rpi3-factory.img.gz\` | Pi 3 as a router only (also Zero 2 W and Pi 2 v1.2, not tested): flash to an SD card |"
             echo "| \`roam-${ROAM_VERSION}-rpi5-factory.img.gz\` | Pi 5 as a router only (also CM5; drivers for PCIe HAT network cards): flash to an SD card |"
